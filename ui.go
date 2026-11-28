@@ -1,0 +1,996 @@
+package main
+
+import (
+	"bufio"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
+	"golang.org/x/term"
+)
+
+// How long Claude's touches show.
+const (
+	shimmerFor = 3 * time.Second  // the name shimmers
+	tintFor    = time.Minute      // the name keeps the color
+	dotFor     = 15 * time.Minute // a dot in the right column
+)
+
+type app struct {
+	rootDir string
+	root    *node
+	git     gitState
+	gitCh   chan gitState
+	gitBusy bool
+	gitDue  time.Time
+
+	claudePID   int
+	claudeBlock string
+	sess        session
+	tails       map[string]*tail
+	tailsAt     time.Time
+	touched     map[string]event // the last thing Claude did to each path
+	lastEv      event
+	primed      bool // the transcript's backlog has been read
+	follow      bool
+	showHidden  bool
+
+	rows      []*node
+	cur, off  int
+	w, h      int
+	help      bool
+	filter    bool
+	query     string
+	index     []string
+	matches   []string
+	mcur      int
+	toast     string
+	toastAt   time.Time
+	clickAt   time.Time
+	clickRow  int
+	quit      bool
+	needsDraw bool
+
+	out *bufio.Writer
+}
+
+func newApp(dir string, claudePID int, claudeBlock string) *app {
+	a := &app{
+		rootDir:     dir,
+		root:        newRoot(dir),
+		gitCh:       make(chan gitState, 1),
+		claudePID:   claudePID,
+		claudeBlock: claudeBlock,
+		tails:       map[string]*tail{},
+		touched:     map[string]event{},
+		follow:      true,
+		showHidden:  true,
+		out:         bufio.NewWriterSize(os.Stdout, 64<<10),
+	}
+	a.git.top = gitTop(dir)
+	if claudePID > 0 {
+		a.sess, _ = readSession(claudePID)
+	}
+	return a
+}
+
+func (a *app) run() error {
+	fd := int(os.Stdin.Fd())
+	old, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
+	}
+	defer term.Restore(fd, old)
+	a.out.WriteString("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b]2;files\x07")
+	a.out.Flush()
+	defer func() {
+		a.out.WriteString("\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l")
+		a.out.Flush()
+	}()
+
+	input := make(chan []byte, 16)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				close(input)
+				return
+			}
+			input <- append([]byte(nil), buf[:n]...)
+		}
+	}()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
+
+	a.poll()
+	a.startGit()
+	a.needsDraw = true
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	lastPoll := time.Now()
+	for !a.quit {
+		select {
+		case b, ok := <-input:
+			if !ok {
+				return nil
+			}
+			for _, k := range parseKeys(b) {
+				a.key(k)
+			}
+			a.needsDraw = true
+		case g := <-a.gitCh:
+			a.git, a.gitBusy = g, false
+			a.needsDraw = true
+		case <-sig:
+			return nil
+		case now := <-tick.C:
+			if now.Sub(lastPoll) >= 700*time.Millisecond {
+				lastPoll = now
+				a.poll()
+				if now.After(a.gitDue) {
+					a.startGit()
+				}
+			}
+			if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && (w != a.w || h != a.h) {
+				a.w, a.h = w, h
+				a.needsDraw = true
+			}
+			if a.needsDraw || a.animating() {
+				a.draw()
+				a.needsDraw = false
+			}
+		}
+	}
+	return nil
+}
+
+// poll follows Claude (its session, transcripts and process) and the files.
+func (a *app) poll() {
+	if a.claudePID > 0 {
+		if !alive(a.claudePID) {
+			a.quit = true
+			return
+		}
+		if s, ok := readSession(a.claudePID); ok && s.SessionID != a.sess.SessionID {
+			a.sess = s // /clear or /resume: a new transcript
+			a.tails = map[string]*tail{}
+			a.tailsAt = time.Time{}
+		}
+	}
+	if a.sess.SessionID != "" && time.Since(a.tailsAt) > 5*time.Second {
+		a.tailsAt = time.Now()
+		for _, p := range a.sess.transcripts() {
+			if a.tails[p] == nil {
+				a.tails[p] = &tail{path: p}
+			}
+		}
+	}
+	for _, t := range a.tails {
+		for _, line := range t.lines() {
+			for _, ev := range toolEvents(line) {
+				a.record(ev)
+			}
+		}
+	}
+	a.primed = true
+	if a.root.refresh() {
+		a.needsDraw = true
+	}
+}
+
+// record notes something Claude did, and opens folders to show it.
+func (a *app) record(ev event) {
+	if relTo(a.rootDir, ev.path) == ev.path && ev.path != a.rootDir {
+		return // outside the tree
+	}
+	st, err := os.Stat(ev.path)
+	if err != nil {
+		return
+	}
+	if ev.kind == kSearch && !st.IsDir() {
+		ev.kind = kRead
+	}
+	// Live is what happened since the tree opened; the backlog only tints.
+	if a.primed && time.Since(ev.at) < 30*time.Second {
+		ev.at = time.Now() // shimmer from when it shows, not when it was logged
+		if a.follow && ev.path != a.rootDir {
+			if n := a.root.find(ev.path, true); n != nil && n.dir && ev.kind != kSearch {
+				n.open = true
+			}
+		}
+		if ev.kind == kWrite {
+			a.gitDue = time.Now().Add(300 * time.Millisecond)
+		}
+	}
+	if old, ok := a.touched[ev.path]; ok && old.kind == kWrite && ev.kind != kWrite && ev.at.Sub(old.at) < tintFor {
+		ev.kind = kWrite // a read right after a write stays a write
+	}
+	a.touched[ev.path] = ev
+	if ev.at.After(a.lastEv.at) {
+		a.lastEv = ev
+	}
+	a.needsDraw = true
+}
+
+func (a *app) startGit() {
+	if a.gitBusy || a.git.top == "" {
+		return
+	}
+	a.gitBusy = true
+	a.gitDue = time.Now().Add(3 * time.Second)
+	top := a.git.top
+	go func() { a.gitCh <- readGit(top) }()
+}
+
+func (a *app) animating() bool {
+	return time.Since(a.lastEv.at) < shimmerFor+100*time.Millisecond ||
+		(a.toast != "" && time.Since(a.toastAt) < 3*time.Second)
+}
+
+// --- Drawing ---
+
+const (
+	cDir     = "1;34"
+	cDim     = "2"
+	cIgnored = "90"
+	cWrite   = "33"
+	cWriteHi = "1;93"
+	cRead    = "36"
+	cReadHi  = "1;96"
+)
+
+var statusColor = map[byte]string{'M': "33", 'A': "32", '?': "32", 'D': "31", 'R': "36", 'U': "31"}
+
+// line builds one screen line of styled text.
+type line struct {
+	b   strings.Builder
+	w   int
+	sel bool
+}
+
+func (l *line) add(style, s string) {
+	if s == "" {
+		return
+	}
+	sgr := "0"
+	if style != "" {
+		sgr += ";" + style
+	}
+	if l.sel {
+		sgr += ";7"
+	}
+	l.b.WriteString("\x1b[" + sgr + "m")
+	l.b.WriteString(s)
+	l.w += runewidth.StringWidth(s)
+}
+
+func (l *line) pad(to int) {
+	if l.w < to {
+		l.add("", strings.Repeat(" ", to-l.w))
+	}
+}
+
+func truncate(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if runewidth.StringWidth(s) <= w {
+		return s
+	}
+	return runewidth.Truncate(s, w, "…")
+}
+
+func (a *app) draw() {
+	w, h := a.w, a.h
+	if w < 8 || h < 3 {
+		return
+	}
+	a.rows = a.root.rows(a.showHidden, a.rows[:0])
+	if a.cur >= len(a.rows) {
+		a.cur = len(a.rows) - 1
+	}
+	if a.cur < 0 {
+		a.cur = 0
+	}
+	body := h - 2
+	if a.cur < a.off {
+		a.off = a.cur
+	}
+	if a.cur >= a.off+body {
+		a.off = a.cur - body + 1
+	}
+	if a.off > len(a.rows)-body {
+		a.off = max(0, len(a.rows)-body)
+	}
+
+	var lines []string
+	lines = append(lines, a.header(w))
+	switch {
+	case a.help:
+		lines = append(lines, a.helpLines(w, body)...)
+	case a.filter:
+		lines = append(lines, a.filterLines(w, body)...)
+	default:
+		now := time.Now()
+		live := a.liveDirs(now)
+		for i := 0; i < body; i++ {
+			if a.off+i >= len(a.rows) {
+				lines = append(lines, "")
+				continue
+			}
+			lines = append(lines, a.row(a.rows[a.off+i], a.off+i == a.cur, w, now, live))
+		}
+	}
+	lines = append(lines, a.footer(w))
+
+	a.out.WriteString("\x1b[?2026h\x1b[H")
+	for i, l := range lines {
+		a.out.WriteString(l)
+		a.out.WriteString("\x1b[0m\x1b[K")
+		if i < len(lines)-1 {
+			a.out.WriteString("\r\n")
+		}
+	}
+	a.out.WriteString("\x1b[?2026l")
+	a.out.Flush()
+}
+
+func (a *app) header(w int) string {
+	var l line
+	l.add("1", " "+truncate(a.root.name, w-2))
+	if a.git.ok {
+		br := " " + a.git.branch
+		if a.git.ahead > 0 {
+			br += " ↑" + strconv.Itoa(a.git.ahead)
+		}
+		if a.git.behind > 0 {
+			br += " ↓" + strconv.Itoa(a.git.behind)
+		}
+		if l.w+runewidth.StringWidth(br) < w {
+			l.add("35", br)
+		}
+		if a.git.changed > 0 {
+			ch := fmt.Sprintf(" · %d changed", a.git.changed)
+			if l.w+runewidth.StringWidth(ch) < w {
+				l.add(cDim, ch)
+			}
+		}
+	}
+	return l.b.String()
+}
+
+// liveDirs are folders holding something Claude touched a moment ago, so a
+// closed folder shows that something in it is happening.
+func (a *app) liveDirs(now time.Time) map[string]kind {
+	m := map[string]kind{}
+	for p, ev := range a.touched {
+		if now.Sub(ev.at) > tintFor {
+			continue
+		}
+		for d := filepath.Dir(p); len(d) > len(a.rootDir); d = filepath.Dir(d) {
+			if m[d] < ev.kind {
+				m[d] = ev.kind
+			}
+		}
+	}
+	return m
+}
+
+func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind) string {
+	l := line{sel: sel}
+	l.add("", " "+strings.Repeat("  ", n.depth))
+	if n.dir {
+		g := "▸ "
+		if n.open {
+			g = "▾ "
+		}
+		l.add(cDim, g)
+	} else {
+		l.add("", "  ")
+	}
+
+	status := a.git.of(n.path, n.dir)
+	ignored := a.git.ok && a.git.isIgnored(n.path, n.dir)
+	style := ""
+	switch {
+	case ignored:
+		style = cIgnored
+	case n.dir:
+		style = cDir
+	case status != 0:
+		style = statusColor[status]
+	case n.hidden():
+		style = cDim
+	}
+
+	name := n.name
+	if n.link {
+		name += " →"
+	}
+	nameW := w - l.w - 4
+	name = truncate(name, nameW)
+
+	ev, touched := a.touched[n.path]
+	if !touched && n.dir && !n.open {
+		if k, ok := live[n.path]; ok {
+			ev, touched = event{kind: k, at: a.lastEv.at}, true
+		}
+	}
+	age := now.Sub(ev.at)
+	base, hi := cRead, cReadHi
+	if ev.kind == kWrite {
+		base, hi = cWrite, cWriteHi
+	}
+	switch {
+	case touched && age < shimmerFor:
+		// A bright band sweeps along the name.
+		runes := []rune(name)
+		pos := int(age.Seconds()*24)%(len(runes)+6) - 3
+		for i, r := range runes {
+			st := base
+			if i >= pos-1 && i <= pos+1 {
+				st = hi
+			}
+			l.add(st, string(r))
+		}
+	case touched && age < tintFor:
+		l.add(base, name)
+	default:
+		l.add(style, name)
+	}
+
+	l.pad(w - 4)
+	dot := " "
+	dotStyle := ""
+	if t, ok := a.touched[n.path]; ok && now.Sub(t.at) < dotFor {
+		dot, dotStyle = "●", cRead
+		if t.kind == kWrite {
+			dotStyle = cWrite
+		}
+		if t.kind == kSearch {
+			dot = "◦"
+		}
+		if now.Sub(t.at) > tintFor {
+			dotStyle += ";2"
+		}
+	}
+	l.add(dotStyle, dot)
+	l.add("", " ")
+	st, stStyle := " ", ""
+	switch {
+	case n.dir && status == 0 && a.git.dirty[n.path]:
+		st, stStyle = "•", "33"
+	case status != 0:
+		st, stStyle = string(status), statusColor[status]
+	}
+	l.add(stStyle, st)
+	l.pad(w)
+	return l.b.String()
+}
+
+func (a *app) footer(w int) string {
+	var l line
+	switch {
+	case a.filter:
+		l.add("1;35", " / ")
+		l.add("", truncate(a.query, w-12))
+		l.add("7", " ")
+		l.add(cDim, fmt.Sprintf("  %d", len(a.matches)))
+	case a.toast != "" && time.Since(a.toastAt) < 3*time.Second:
+		l.add("32", " "+truncate(a.toast, w-2))
+	case a.lastEv.path != "" && time.Since(a.lastEv.at) < 10*time.Minute:
+		verb, st := "Read", cRead
+		switch a.lastEv.kind {
+		case kWrite:
+			verb, st = "Edited", cWrite
+		case kSearch:
+			verb = "Searched"
+		}
+		ago := " · " + shortAge(time.Since(a.lastEv.at))
+		rel := relTo(a.rootDir, a.lastEv.path)
+		l.add(st, " "+verb+" ")
+		l.add("", truncate(rel, w-l.w-runewidth.StringWidth(ago)-1))
+		l.add(cDim, ago)
+	default:
+		hint := " ? keys"
+		if a.claudePID == 0 {
+			hint += " · no Claude session"
+		}
+		l.add(cDim, truncate(hint, w))
+	}
+	return l.b.String()
+}
+
+func shortAge(d time.Duration) string {
+	switch {
+	case d < 5*time.Second:
+		return "now"
+	case d < time.Minute:
+		return strconv.Itoa(int(d.Seconds())) + "s"
+	default:
+		return strconv.Itoa(int(d.Minutes())) + "m"
+	}
+}
+
+var helpText = [][2]string{
+	{"↑↓ j k", "move"},
+	{"→ l  ← h", "open or close a folder"},
+	{"enter", "open: Markdown in rdxt, the rest in $EDITOR"},
+	{"e", "edit in $EDITOR"},
+	{"o", "open in the default app"},
+	{"@", "mention in Claude's prompt"},
+	{"y  Y", "copy the relative or full path"},
+	{"/", "find a file"},
+	{".", "show or hide dotfiles"},
+	{"f", "follow Claude: open folders it works in"},
+	{"c", "close every folder"},
+	{"r", "reload"},
+	{"q", "quit"},
+	{"", ""},
+	{"", "Claude's edits shimmer yellow, reads blue."},
+	{"", "M modified · ? new · • changes inside"},
+}
+
+func (a *app) helpLines(w, body int) []string {
+	var out []string
+	for _, kv := range helpText {
+		var l line
+		l.add("1", " "+runewidth.FillRight(kv[0], 10))
+		l.add("", truncate(kv[1], w-12))
+		out = append(out, l.b.String())
+	}
+	for len(out) < body {
+		out = append(out, "")
+	}
+	return out[:body]
+}
+
+// --- Finding files ---
+
+func (a *app) startFilter() {
+	a.filter, a.query, a.mcur = true, "", 0
+	a.index = a.index[:0]
+	if a.git.top != "" {
+		out, err := exec.Command("git", "-C", a.rootDir, "ls-files", "-co", "--exclude-standard", "-z").Output()
+		if err == nil {
+			for _, p := range strings.Split(string(out), "\x00") {
+				if p != "" {
+					a.index = append(a.index, filepath.Join(a.rootDir, p))
+				}
+			}
+		}
+	}
+	if len(a.index) == 0 {
+		filepath.WalkDir(a.rootDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || len(a.index) > 50000 {
+				return filepath.SkipDir
+			}
+			if d.IsDir() && (skipNames[d.Name()] || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() {
+				a.index = append(a.index, p)
+			}
+			return nil
+		})
+	}
+	a.match()
+}
+
+func (a *app) match() {
+	a.matches = a.matches[:0]
+	words := strings.Fields(strings.ToLower(a.query))
+	for _, p := range a.index {
+		rel := strings.ToLower(relTo(a.rootDir, p))
+		ok := true
+		for _, wd := range words {
+			if !strings.Contains(rel, wd) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			a.matches = append(a.matches, p)
+		}
+	}
+	if len(words) > 0 {
+		last := words[len(words)-1]
+		sort.SliceStable(a.matches, func(i, j int) bool {
+			bi := strings.Contains(strings.ToLower(filepath.Base(a.matches[i])), last)
+			bj := strings.Contains(strings.ToLower(filepath.Base(a.matches[j])), last)
+			if bi != bj {
+				return bi
+			}
+			return len(a.matches[i]) < len(a.matches[j])
+		})
+	}
+	if a.mcur >= len(a.matches) {
+		a.mcur = max(0, len(a.matches)-1)
+	}
+}
+
+func (a *app) filterLines(w, body int) []string {
+	var out []string
+	start := 0
+	if a.mcur >= body {
+		start = a.mcur - body + 1
+	}
+	for i := start; i < len(a.matches) && len(out) < body; i++ {
+		rel := relTo(a.rootDir, a.matches[i])
+		l := line{sel: i == a.mcur}
+		dir, base := filepath.Split(rel)
+		l.add("", " ")
+		if dw := w - 2 - runewidth.StringWidth(base); dw > 0 {
+			l.add(cDim, truncate(dir, dw))
+		}
+		l.add("", truncate(base, w-l.w-1))
+		l.pad(w)
+		out = append(out, l.b.String())
+	}
+	for len(out) < body {
+		out = append(out, "")
+	}
+	return out
+}
+
+// --- Keys and mouse ---
+
+type key struct {
+	name string // "up", "enter", "esc", a character, "click", "wheelup", ...
+	x, y int
+}
+
+func parseKeys(b []byte) []key {
+	var keys []key
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c == 0x1b {
+			rest := b[i+1:]
+			switch {
+			case len(rest) == 0:
+				keys = append(keys, key{name: "esc"})
+				i++
+				continue
+			case len(rest) >= 2 && rest[0] == '[' && rest[1] == '<':
+				end := 2
+				for end < len(rest) && rest[end] != 'M' && rest[end] != 'm' {
+					end++
+				}
+				if end < len(rest) {
+					p := strings.Split(string(rest[2:end]), ";")
+					if len(p) == 3 {
+						btn, _ := strconv.Atoi(p[0])
+						x, _ := strconv.Atoi(p[1])
+						y, _ := strconv.Atoi(p[2])
+						switch {
+						case btn == 64:
+							keys = append(keys, key{name: "wheelup"})
+						case btn == 65:
+							keys = append(keys, key{name: "wheeldown"})
+						case btn == 0 && rest[end] == 'M':
+							keys = append(keys, key{name: "click", x: x, y: y})
+						}
+					}
+				}
+				i += 2 + end
+				continue
+			case len(rest) >= 2 && (rest[0] == '[' || rest[0] == 'O'):
+				end := 1
+				for end < len(rest) && (rest[end] < 0x40 || rest[end] > 0x7e) {
+					end++
+				}
+				if end >= len(rest) {
+					i = len(b)
+					continue
+				}
+				seq := string(rest[1 : end+1])
+				names := map[string]string{"A": "up", "B": "down", "C": "right", "D": "left",
+					"H": "home", "F": "end", "1~": "home", "4~": "end", "5~": "pgup", "6~": "pgdn"}
+				if n, ok := names[seq]; ok {
+					keys = append(keys, key{name: n})
+				}
+				i += 2 + end
+				continue
+			default:
+				keys = append(keys, key{name: "esc"})
+				i++
+				continue
+			}
+		}
+		switch c {
+		case '\r', '\n':
+			keys = append(keys, key{name: "enter"})
+		case 0x7f, 0x08:
+			keys = append(keys, key{name: "backspace"})
+		case 0x03:
+			keys = append(keys, key{name: "ctrl-c"})
+		case 0x04:
+			keys = append(keys, key{name: "pgdn"})
+		case 0x15:
+			keys = append(keys, key{name: "pgup"})
+		case 0x0e:
+			keys = append(keys, key{name: "down"})
+		case 0x10:
+			keys = append(keys, key{name: "up"})
+		case '\t':
+			keys = append(keys, key{name: "tab"})
+		default:
+			r, size := utf8.DecodeRune(b[i:])
+			if c >= 0x20 && r != utf8.RuneError {
+				keys = append(keys, key{name: string(r)})
+			}
+			i += size
+			continue
+		}
+		i++
+	}
+	return keys
+}
+
+func (a *app) key(k key) {
+	if k.name == "ctrl-c" {
+		a.quit = true
+		return
+	}
+	if a.filter {
+		a.filterKey(k)
+		return
+	}
+	if a.help {
+		a.help = false
+		if k.name == "?" || k.name == "esc" || k.name == "q" {
+			return
+		}
+	}
+	var n *node
+	if a.cur >= 0 && a.cur < len(a.rows) {
+		n = a.rows[a.cur]
+	}
+	page := max(1, a.h-3)
+	switch k.name {
+	case "q":
+		a.quit = true
+	case "up", "k":
+		a.cur--
+	case "down", "j":
+		a.cur++
+	case "home", "g":
+		a.cur = 0
+	case "end", "G":
+		a.cur = len(a.rows) - 1
+	case "pgup":
+		a.cur -= page
+	case "pgdn":
+		a.cur += page
+	case "wheelup":
+		a.cur -= 3
+	case "wheeldown":
+		a.cur += 3
+	case "right", "l":
+		if n != nil && n.dir {
+			if n.open {
+				a.cur++
+			} else {
+				n.open = true
+			}
+		} else if n != nil && k.name == "l" {
+			a.openFile(n, false)
+		}
+	case "left", "h":
+		if n == nil {
+			break
+		}
+		if n.dir && n.open {
+			n.open = false
+		} else if n.parent != nil && n.parent != a.root {
+			a.selectNode(n.parent)
+			n.parent.open = false
+		}
+	case "enter", " ":
+		if n == nil {
+			break
+		}
+		if n.dir {
+			n.open = !n.open
+		} else if k.name == "enter" {
+			a.openFile(n, false)
+		}
+	case "e":
+		if n != nil && !n.dir {
+			a.openFile(n, true)
+		}
+	case "o":
+		if n != nil {
+			a.openDefault(n.path)
+		}
+	case "@":
+		if n != nil {
+			a.mention(n.path)
+		}
+	case "y", "Y":
+		if n != nil {
+			p := n.path
+			if k.name == "y" {
+				p = relTo(a.rootDir, p)
+			}
+			a.copy(p)
+		}
+	case "/":
+		a.startFilter()
+	case ".":
+		a.showHidden = !a.showHidden
+		a.say(map[bool]string{true: "Showing dotfiles", false: "Hiding dotfiles"}[a.showHidden])
+	case "f":
+		a.follow = !a.follow
+		a.say(map[bool]string{true: "Following Claude", false: "Not following Claude"}[a.follow])
+	case "c":
+		a.root.collapseAll()
+		a.cur = 0
+	case "r":
+		a.root.load()
+		a.startGit()
+		a.say("Reloaded")
+	case "?":
+		a.help = true
+	case "click":
+		i := a.off + k.y - 2
+		if k.y < 2 || i < 0 || i >= len(a.rows) {
+			break
+		}
+		double := i == a.clickRow && time.Since(a.clickAt) < 400*time.Millisecond
+		a.cur, a.clickRow, a.clickAt = i, i, time.Now()
+		if n := a.rows[i]; n.dir {
+			n.open = !n.open
+		} else if double {
+			a.openFile(n, false)
+		}
+	}
+}
+
+func (a *app) filterKey(k key) {
+	switch k.name {
+	case "esc":
+		a.filter = false
+	case "enter":
+		if a.mcur < len(a.matches) {
+			if n := a.root.find(a.matches[a.mcur], true); n != nil {
+				a.rows = a.root.rows(a.showHidden, a.rows[:0])
+				a.selectNode(n)
+			}
+		}
+		a.filter = false
+	case "up":
+		a.mcur = max(0, a.mcur-1)
+	case "down", "tab":
+		a.mcur = min(len(a.matches)-1, a.mcur+1)
+	case "backspace":
+		if r := []rune(a.query); len(r) > 0 {
+			a.query = string(r[:len(r)-1])
+			a.match()
+		}
+	default:
+		if len([]rune(k.name)) == 1 {
+			a.query += k.name
+			a.mcur = 0
+			a.match()
+		}
+	}
+}
+
+func (a *app) selectNode(n *node) {
+	a.rows = a.root.rows(a.showHidden, a.rows[:0])
+	for i, r := range a.rows {
+		if r == n {
+			a.cur = i
+			return
+		}
+	}
+}
+
+func (a *app) say(s string) { a.toast, a.toastAt = s, time.Now() }
+
+// --- Opening files ---
+
+var markdownExt = map[string]bool{".md": true, ".markdown": true, ".dok": true}
+
+// binaryExt are files an editor can't show; they go to the default app.
+var binaryExt = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".heic": true, ".ico": true,
+	".pdf": true, ".mp4": true, ".mov": true, ".mp3": true, ".wav": true, ".zip": true, ".gz": true,
+	".docx": true, ".xlsx": true, ".pptx": true, ".woff": true, ".woff2": true, ".ttf": true,
+}
+
+func (a *app) openFile(n *node, edit bool) {
+	ext := strings.ToLower(filepath.Ext(n.path))
+	if !edit && binaryExt[ext] {
+		a.openDefault(n.path)
+		return
+	}
+	if !edit && markdownExt[ext] {
+		if rdxt, err := exec.LookPath("rdxt"); err == nil {
+			if out, err := exec.Command(rdxt, "open", "--float", n.path).CombinedOutput(); err != nil {
+				a.say("rdxt: " + strings.TrimSpace(string(out)))
+			}
+			return
+		}
+	}
+	cmd := append(editor(), n.path)
+	if err := float(os.Getenv("REX_BLOCK"), cmd, filepath.Dir(n.path), n.name); err != nil {
+		a.say(err.Error())
+	}
+}
+
+// editor is $VISUAL, then $EDITOR, then vi.
+func editor() []string {
+	for _, v := range []string{"VISUAL", "EDITOR"} {
+		if e := strings.Fields(os.Getenv(v)); len(e) > 0 {
+			return e
+		}
+	}
+	return []string{"vi"}
+}
+
+// openDefault opens a file in its default app: open on a Mac, the Windows
+// app from WSL, xdg-open elsewhere on Linux.
+func (a *app) openDefault(p string) {
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "darwin":
+		cmd = exec.Command("open", p)
+	case isWSL():
+		if wv, err := exec.LookPath("wslview"); err == nil {
+			cmd = exec.Command(wv, p)
+		} else if win, err := exec.Command("wslpath", "-w", p).Output(); err == nil {
+			cmd = exec.Command("explorer.exe", strings.TrimSpace(string(win)))
+		}
+	default:
+		cmd = exec.Command("xdg-open", p)
+	}
+	if cmd == nil || cmd.Start() != nil {
+		a.say("Couldn't open " + filepath.Base(p))
+		return
+	}
+	go cmd.Wait()
+	a.say("Opened " + filepath.Base(p))
+}
+
+// mention types @path into Claude's prompt and moves the focus there.
+func (a *app) mention(p string) {
+	if a.claudeBlock == "" {
+		a.copy(p)
+		return
+	}
+	dir := a.sess.Cwd
+	if dir == "" {
+		dir = a.rootDir
+	}
+	rel := relTo(dir, p)
+	if strings.ContainsAny(rel, " \t") {
+		rel = `"` + rel + `"`
+	}
+	if _, err := rex("send", "-b", a.claudeBlock, "@"+rel+" "); err != nil {
+		a.say(err.Error())
+		return
+	}
+	rex("focus", a.claudeBlock)
+	a.say("Sent @" + rel + " to Claude")
+}
+
+// copy puts text on the clipboard with OSC 52, which Rex passes on.
+func (a *app) copy(s string) {
+	a.out.WriteString("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(s)) + "\x07")
+	a.out.Flush()
+	a.say("Copied " + s)
+}

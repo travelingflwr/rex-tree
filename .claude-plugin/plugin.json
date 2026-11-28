@@ -1,0 +1,11 @@
+{
+  "name": "rextree",
+  "version": "0.1.0",
+  "description": "Opens rextree, a live file tree for Claude Code, in a Rex pane beside each session",
+  "author": {
+    "name": "Amy D (Travelingflwr)"
+  },
+  "repository": "https://github.com/travelingflwr/rex-tree",
+  "keywords": ["rex", "file-tree", "git", "pane"],
+  "license": "MIT"
+}

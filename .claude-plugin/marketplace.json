@@ -1,0 +1,16 @@
+{
+  "name": "rex-tree",
+  "owner": {
+    "name": "Amy D (Travelingflwr)"
+  },
+  "metadata": {
+    "description": "A live file tree for Claude Code in a Rex pane"
+  },
+  "plugins": [
+    {
+      "name": "rextree",
+      "description": "Opens the rextree file tree beside each Claude Code session in Rex (needs the rextree command)",
+      "source": "./"
+    }
+  ]
+}
