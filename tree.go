@@ -16,6 +16,7 @@ type node struct {
 	loaded     bool
 	open       bool
 	mod        time.Time // the folder's time when it was read
+	size       int64     // a file's size; -1 when unknown
 	depth      int
 }
 
@@ -58,12 +59,18 @@ func (n *node) load() {
 				dir = st.IsDir()
 			}
 		}
+		size := int64(-1)
+		if !dir {
+			if st, err := os.Stat(p); err == nil {
+				size = st.Size()
+			}
+		}
 		if k, ok := old[name]; ok && k.dir == dir {
-			k.link = link
+			k.link, k.size = link, size
 			kids = append(kids, k)
 			continue
 		}
-		kids = append(kids, &node{name: name, path: p, dir: dir, link: link, parent: n, depth: n.depth + 1})
+		kids = append(kids, &node{name: name, path: p, dir: dir, link: link, size: size, parent: n, depth: n.depth + 1})
 	}
 	sort.Slice(kids, func(i, j int) bool {
 		if kids[i].dir != kids[j].dir {

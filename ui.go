@@ -62,6 +62,11 @@ type app struct {
 	quit      bool
 	needsDraw bool
 
+	g      glyphs
+	sizes  map[string]dirSize
+	sizing map[string]bool
+	sizeCh chan sizeResult
+
 	out *bufio.Writer
 }
 
@@ -77,6 +82,10 @@ func newApp(dir string, claudePID int, claudeBlock string) *app {
 		follow:      true,
 		showHidden:  true,
 		out:         bufio.NewWriterSize(os.Stdout, 64<<10),
+		g:           pickGlyphs(),
+		sizes:       map[string]dirSize{},
+		sizing:      map[string]bool{},
+		sizeCh:      make(chan sizeResult, 64),
 	}
 	a.git.top = gitTop(dir)
 	if claudePID > 0 {
@@ -129,6 +138,10 @@ func (a *app) run() error {
 			for _, k := range parseKeys(b) {
 				a.key(k)
 			}
+			a.needsDraw = true
+		case r := <-a.sizeCh:
+			a.sizes[r.path] = dirSize{size: r.size, at: time.Now()}
+			delete(a.sizing, r.path)
 			a.needsDraw = true
 		case g := <-a.gitCh:
 			a.git, a.gitBusy = g, false
@@ -188,6 +201,15 @@ func (a *app) poll() {
 	if a.root.refresh() {
 		a.needsDraw = true
 	}
+	// Edits don't change a folder's time, so check the files that show.
+	for i := a.off; i < len(a.rows) && i < a.off+a.bodyHeight(); i++ {
+		if n := a.rows[i]; !n.dir {
+			if st, err := os.Stat(n.path); err == nil && st.Size() != n.size {
+				n.size = st.Size()
+				a.needsDraw = true
+			}
+		}
+	}
 }
 
 // record notes something Claude did, and opens folders to show it.
@@ -241,17 +263,9 @@ func (a *app) animating() bool {
 
 // --- Drawing ---
 
-const (
-	cDir     = "1;34"
-	cDim     = "2"
-	cIgnored = "90"
-	cWrite   = "33"
-	cWriteHi = "1;93"
-	cRead    = "36"
-	cReadHi  = "1;96"
-)
-
-var statusColor = map[byte]string{'M': "33", 'A': "32", '?': "32", 'D': "31", 'R': "36", 'U': "31"}
+// headLines is the rows above the tree: the repo, the branch, a gap, the
+// search row and the column headers.
+const headLines = 5
 
 // line builds one screen line of styled text.
 type line struct {
@@ -269,7 +283,7 @@ func (l *line) add(style, s string) {
 		sgr += ";" + style
 	}
 	if l.sel {
-		sgr += ";7"
+		sgr += ";" + cSelectBg
 	}
 	l.b.WriteString("\x1b[" + sgr + "m")
 	l.b.WriteString(s)
@@ -282,6 +296,12 @@ func (l *line) pad(to int) {
 	}
 }
 
+// right pads to put s flush with the right edge at w.
+func (l *line) right(style, s string, w int) {
+	l.pad(w - runewidth.StringWidth(s))
+	l.add(style, s)
+}
+
 func truncate(s string, w int) string {
 	if w <= 0 {
 		return ""
@@ -292,9 +312,11 @@ func truncate(s string, w int) string {
 	return runewidth.Truncate(s, w, "…")
 }
 
+func (a *app) bodyHeight() int { return max(1, a.h-headLines-1) }
+
 func (a *app) draw() {
 	w, h := a.w, a.h
-	if w < 8 || h < 3 {
+	if w < 12 || h < headLines+2 {
 		return
 	}
 	a.rows = a.root.rows(a.showHidden, a.rows[:0])
@@ -304,7 +326,7 @@ func (a *app) draw() {
 	if a.cur < 0 {
 		a.cur = 0
 	}
-	body := h - 2
+	body := a.bodyHeight()
 	if a.cur < a.off {
 		a.off = a.cur
 	}
@@ -315,8 +337,7 @@ func (a *app) draw() {
 		a.off = max(0, len(a.rows)-body)
 	}
 
-	var lines []string
-	lines = append(lines, a.header(w))
+	lines := a.header(w)
 	switch {
 	case a.help:
 		lines = append(lines, a.helpLines(w, body)...)
@@ -347,28 +368,72 @@ func (a *app) draw() {
 	a.out.Flush()
 }
 
-func (a *app) header(w int) string {
-	var l line
-	l.add("1", " "+truncate(a.root.name, w-2))
+// Header buttons, right to left from the edge: reload, collapse, dotfiles.
+func (a *app) buttons() []string {
+	return []string{a.g.hidden, a.g.collapse, a.g.reload}
+}
+
+func (a *app) header(w int) []string {
+	g := a.g
+	// The repo, and the buttons.
+	var l1 line
+	l1.add(cAccent, " "+g.repo+" ")
+	btns := strings.Join(a.buttons(), "  ")
+	l1.add(cAccentB, truncate(a.root.name, w-l1.w-runewidth.StringWidth(btns)-3))
+	hiddenStyle := cMuted
+	if a.showHidden {
+		hiddenStyle = cAccent
+	}
+	l1.pad(w - runewidth.StringWidth(btns) - 1)
+	for i, b := range a.buttons() {
+		if i > 0 {
+			l1.add("", "  ")
+		}
+		st := cMuted
+		if i == 0 {
+			st = hiddenStyle
+		}
+		l1.add(st, b)
+	}
+
+	// The branch, and what's changed.
+	var l2 line
 	if a.git.ok {
-		br := " " + a.git.branch
+		br := a.git.branch
 		if a.git.ahead > 0 {
 			br += " ↑" + strconv.Itoa(a.git.ahead)
 		}
 		if a.git.behind > 0 {
 			br += " ↓" + strconv.Itoa(a.git.behind)
 		}
-		if l.w+runewidth.StringWidth(br) < w {
-			l.add("35", br)
-		}
+		state, stStyle := g.clean+" no changes", cMuted
 		if a.git.changed > 0 {
-			ch := fmt.Sprintf(" · %d changed", a.git.changed)
-			if l.w+runewidth.StringWidth(ch) < w {
-				l.add(cDim, ch)
-			}
+			state, stStyle = fmt.Sprintf("%s %d changed", g.dirty, a.git.changed), statusColor['M']
 		}
+		l2.add(cBranch, " "+g.branch+" ")
+		l2.add(cBranch, truncate(br, w-l2.w-runewidth.StringWidth(state)-3))
+		l2.right(stStyle, state, w-1)
+	} else if a.git.top == "" {
+		l2.add(cFaint, " not a git repo")
 	}
-	return l.b.String()
+
+	// The search row.
+	var l4 line
+	l4.add(cMuted, " "+g.search+" ")
+	if a.filter {
+		l4.add(cText, truncate(a.query, w-l4.w-8))
+		l4.add("7", " ")
+		l4.right(cMuted, strconv.Itoa(len(a.matches)), w-1)
+	} else {
+		l4.add(cFaint, "search files")
+		l4.right(cFaint, "/", w-1)
+	}
+
+	// The column headers.
+	var l5 line
+	l5.add(cMuted, "   Name")
+	l5.right(cMuted, "Size", w-1)
+	return []string{l1.b.String(), l2.b.String(), "", l4.b.String(), l5.b.String()}
 }
 
 // liveDirs are folders holding something Claude touched a moment ago, so a
@@ -388,39 +453,49 @@ func (a *app) liveDirs(now time.Time) map[string]kind {
 	return m
 }
 
+// sizeW is the size column's width; with the dot and git status it makes
+// the right-hand columns.
+const sizeW = 8
+
 func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind) string {
 	l := line{sel: sel}
 	l.add("", " "+strings.Repeat("  ", n.depth))
 	if n.dir {
-		g := "▸ "
+		g := a.g.closed
 		if n.open {
-			g = "▾ "
+			g = a.g.open
 		}
-		l.add(cDim, g)
+		l.add(cMuted, g+" ")
 	} else {
 		l.add("", "  ")
 	}
 
 	status := a.git.of(n.path, n.dir)
 	ignored := a.git.ok && a.git.isIgnored(n.path, n.dir)
-	style := ""
+	style, iconStyle := cText, cMuted
 	switch {
 	case ignored:
-		style = cIgnored
+		style, iconStyle = cFaint, cFaint
 	case n.dir:
-		style = cDir
+		style, iconStyle = cAccentB, cAccent
+		if n.hidden() {
+			style = cAccent
+		}
 	case status != 0:
 		style = statusColor[status]
 	case n.hidden():
-		style = cDim
+		style = cMuted
+	}
+	if ic := a.g.icon(n); ic != "" {
+		l.add(iconStyle, ic+" ")
 	}
 
 	name := n.name
 	if n.link {
 		name += " →"
 	}
-	nameW := w - l.w - 4
-	name = truncate(name, nameW)
+	right := 4 + sizeW + 1
+	name = truncate(name, w-l.w-right)
 
 	ev, touched := a.touched[n.path]
 	if !touched && n.dir && !n.open {
@@ -451,9 +526,8 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 		l.add(style, name)
 	}
 
-	l.pad(w - 4)
-	dot := " "
-	dotStyle := ""
+	l.pad(w - right)
+	dot, dotStyle := " ", ""
 	if t, ok := a.touched[n.path]; ok && now.Sub(t.at) < dotFor {
 		dot, dotStyle = "●", cRead
 		if t.kind == kWrite {
@@ -471,11 +545,20 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 	st, stStyle := " ", ""
 	switch {
 	case n.dir && status == 0 && a.git.dirty[n.path]:
-		st, stStyle = "•", "33"
+		st, stStyle = "•", statusColor['M']
 	case status != 0:
 		st, stStyle = string(status), statusColor[status]
 	}
 	l.add(stStyle, st)
+	size := ""
+	if n.dir {
+		if sz, ok := a.dirSize(n.path); ok {
+			size = humanSize(sz)
+		}
+	} else if n.size >= 0 {
+		size = humanSize(n.size)
+	}
+	l.right(cMuted, size, w-1)
 	l.pad(w)
 	return l.b.String()
 }
@@ -483,13 +566,8 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 func (a *app) footer(w int) string {
 	var l line
 	switch {
-	case a.filter:
-		l.add("1;35", " / ")
-		l.add("", truncate(a.query, w-12))
-		l.add("7", " ")
-		l.add(cDim, fmt.Sprintf("  %d", len(a.matches)))
 	case a.toast != "" && time.Since(a.toastAt) < 3*time.Second:
-		l.add("32", " "+truncate(a.toast, w-2))
+		l.add(statusColor['A'], " "+truncate(a.toast, w-2))
 	case a.lastEv.path != "" && time.Since(a.lastEv.at) < 10*time.Minute:
 		verb, st := "Read", cRead
 		switch a.lastEv.kind {
@@ -501,14 +579,14 @@ func (a *app) footer(w int) string {
 		ago := " · " + shortAge(time.Since(a.lastEv.at))
 		rel := relTo(a.rootDir, a.lastEv.path)
 		l.add(st, " "+verb+" ")
-		l.add("", truncate(rel, w-l.w-runewidth.StringWidth(ago)-1))
-		l.add(cDim, ago)
+		l.add(cText, truncate(rel, w-l.w-runewidth.StringWidth(ago)-1))
+		l.add(cMuted, ago)
 	default:
-		hint := " ? keys"
+		hint := " ?: shortcuts"
 		if a.claudePID == 0 {
 			hint += " · no Claude session"
 		}
-		l.add(cDim, truncate(hint, w))
+		l.add(cMuted, truncate(hint, w))
 	}
 	return l.b.String()
 }
@@ -539,7 +617,7 @@ var helpText = [][2]string{
 	{"r", "reload"},
 	{"q", "quit"},
 	{"", ""},
-	{"", "Claude's edits shimmer yellow, reads blue."},
+	{"", "Claude's edits shimmer orange, reads purple."},
 	{"", "M modified · ? new · • changes inside"},
 }
 
@@ -547,7 +625,7 @@ func (a *app) helpLines(w, body int) []string {
 	var out []string
 	for _, kv := range helpText {
 		var l line
-		l.add("1", " "+runewidth.FillRight(kv[0], 10))
+		l.add(cAccentB, " "+runewidth.FillRight(kv[0], 10))
 		l.add("", truncate(kv[1], w-12))
 		out = append(out, l.b.String())
 	}
@@ -633,7 +711,7 @@ func (a *app) filterLines(w, body int) []string {
 		dir, base := filepath.Split(rel)
 		l.add("", " ")
 		if dw := w - 2 - runewidth.StringWidth(base); dw > 0 {
-			l.add(cDim, truncate(dir, dw))
+			l.add(cMuted, truncate(dir, dw))
 		}
 		l.add("", truncate(base, w-l.w-1))
 		l.pad(w)
@@ -758,7 +836,7 @@ func (a *app) key(k key) {
 	if a.cur >= 0 && a.cur < len(a.rows) {
 		n = a.rows[a.cur]
 	}
-	page := max(1, a.h-3)
+	page := a.bodyHeight()
 	switch k.name {
 	case "q":
 		a.quit = true
@@ -845,17 +923,59 @@ func (a *app) key(k key) {
 	case "?":
 		a.help = true
 	case "click":
-		i := a.off + k.y - 2
-		if k.y < 2 || i < 0 || i >= len(a.rows) {
-			break
+		a.click(k)
+	}
+}
+
+// click handles a left click: a header button, the search row, or a row.
+func (a *app) click(k key) {
+	switch {
+	case k.y == 1:
+		// The buttons sit at the right edge, two columns apart.
+		x := a.w - 1
+		btns := a.buttons()
+		for i := len(btns) - 1; i >= 0; i-- {
+			bw := runewidth.StringWidth(btns[i])
+			if k.x > x-bw-1 && k.x <= x+1 {
+				switch i {
+				case 0:
+					a.key(key{name: "."})
+				case 1:
+					a.key(key{name: "c"})
+				case 2:
+					a.key(key{name: "r"})
+				}
+				return
+			}
+			x -= bw + 2
 		}
-		double := i == a.clickRow && time.Since(a.clickAt) < 400*time.Millisecond
-		a.cur, a.clickRow, a.clickAt = i, i, time.Now()
-		if n := a.rows[i]; n.dir {
-			n.open = !n.open
-		} else if double {
-			a.openFile(n, false)
+		return
+	case k.y == 4:
+		if !a.filter {
+			a.startFilter()
 		}
+		return
+	case k.y <= headLines:
+		return
+	}
+	if a.filter {
+		i := k.y - headLines - 1
+		if i >= 0 && i < len(a.matches) {
+			a.mcur = i
+			a.filterKey(key{name: "enter"})
+		}
+		return
+	}
+	i := a.off + k.y - headLines - 1
+	if i < 0 || i >= len(a.rows) {
+		return
+	}
+	double := i == a.clickRow && time.Since(a.clickAt) < 400*time.Millisecond
+	a.cur, a.clickRow, a.clickAt = i, i, time.Now()
+	if n := a.rows[i]; n.dir {
+		n.open = !n.open
+	} else if double {
+		a.openFile(n, false)
 	}
 }
 
