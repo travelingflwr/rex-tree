@@ -54,6 +54,26 @@ func findClaude(pid int) (session, bool) {
 	return session{}, false
 }
 
+// claudeInBlock finds the interactive Claude Code running in a Rex pane, for
+// when rextree is started by Rex (the command palette) instead of by Claude.
+func claudeInBlock(block string) (session, bool) {
+	files, _ := filepath.Glob(filepath.Join(claudeHome(), "sessions", "*.json"))
+	for _, f := range files {
+		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".json"))
+		if err != nil || !alive(pid) {
+			continue
+		}
+		s, ok := readSession(pid)
+		if !ok || (s.Kind != "" && s.Kind != "interactive") {
+			continue
+		}
+		if envOf(pid, "REX_BLOCK") == block {
+			return s, true
+		}
+	}
+	return session{}, false
+}
+
 // transcripts returns the session's transcript and its subagents' ones.
 func (s session) transcripts() []string {
 	projects := filepath.Join(claudeHome(), "projects")

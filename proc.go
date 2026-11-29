@@ -73,6 +73,34 @@ func adoptRexEnv() {
 	}
 }
 
+// envOf returns one environment variable of another process of this user, or
+// "" when it can't tell. Linux reads /proc; a Mac asks ps, which prints the
+// environment after the command.
+func envOf(pid int, key string) string {
+	if runtime.GOOS == "linux" {
+		data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+		if err != nil {
+			return ""
+		}
+		for _, kv := range strings.Split(string(data), "\x00") {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+				return v
+			}
+		}
+		return ""
+	}
+	out, err := exec.Command("ps", "eww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	for _, f := range strings.Fields(string(out)) {
+		if v, ok := strings.CutPrefix(f, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 // isWSL reports whether this is Linux running under Windows.
 func isWSL() bool {
 	if runtime.GOOS != "linux" {

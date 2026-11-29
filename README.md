@@ -68,6 +68,23 @@ claude plugin install rextree@rex-tree
 
 Set `REXTREE_AUTO=0` to stop the hook for a while without removing it.
 
+**To open it from the command palette**, run the install script with
+`--palette`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/travelingflwr/rex-tree/main/install.sh | sh -s -- --palette
+```
+
+Or copy [`rex/rextree.lua`](rex/rextree.lua) into `~/.config/rex/` and add
+this to `~/.config/rex/init.lua`:
+
+```lua
+pcall(function() require("rextree").setup{} end)
+```
+
+Run `rex config reload`, then pick **Open File Tree** in the palette while
+you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
+
 ## Keys
 
 | Key | Does |

@@ -9,16 +9,20 @@
 #   --version vX.Y.Z   install that release instead of the latest
 #   --plugin           also add the Claude Code plugin that opens the tree
 #                      with every session
+#   --palette          also add "Open File Tree" to Rex's command palette
+#                      (puts rextree.lua beside Rex's init.lua and loads it)
 set -eu
 
 repo=travelingflwr/rex-tree
 dir=${REXTREE_DIR:-$HOME/.local/bin}
 version=latest
 plugin=no
+palette=no
 while [ $# -gt 0 ]; do
   case $1 in
     --version) version=${2:?--version needs a value}; shift ;;
     --plugin) plugin=yes ;;
+    --palette) palette=yes ;;
     *) echo "install.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -71,6 +75,7 @@ if [ -z "$want" ] || [ "$want" != "$have" ]; then
 fi
 
 tar -xzf "$work/$name" -C "$work" rextree
+tar -xzf "$work/$name" -C "$work" rextree.lua 2>/dev/null || true # older releases lack it
 mkdir -p "$dir"
 old=""
 [ -x "$dir/rextree" ] && old=$("$dir/rextree" --version 2>/dev/null || true)
@@ -101,4 +106,43 @@ if [ "$plugin" = yes ]; then
     echo "Claude Code isn't on PATH, so the plugin wasn't added."
   fi
 fi
+# The command palette action. Rex reads init.lua from REX_CONFIG, or from
+# rex/init.lua in XDG_CONFIG_HOME or ~/.config; `rex config check` knows.
+rex_init=""
+if command -v rex >/dev/null 2>&1; then
+  rex_init=$(rex config check 2>/dev/null | sed -n 's/^path: //p' | head -n 1)
+fi
+[ -n "$rex_init" ] || rex_init=${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}
+rex_dir=$(dirname "$rex_init")
+lua="$rex_dir/rextree.lua"
+if [ -f "$work/rextree.lua" ] && { [ "$palette" = yes ] || { [ -f "$lua" ] && [ ! -L "$lua" ]; }; }; then
+  # A copy that's there already is kept up to date; a link is someone's checkout.
+  if [ ! -L "$lua" ]; then
+    mkdir -p "$rex_dir"
+    cp "$work/rextree.lua" "$lua.new"
+    mv -f "$lua.new" "$lua"
+  fi
+  if [ "$palette" = yes ]; then
+    if [ -f "$rex_init" ] && grep -q 'require("rextree")' "$rex_init"; then
+      echo "Rex's init.lua loads rextree already."
+    else
+      {
+        echo ""
+        echo "-- rextree: \"Open File Tree\" in the command palette (added by rextree's install.sh)"
+        echo "pcall(function() require(\"rextree\").setup{ bin = \"$dir/rextree\" } end)"
+      } >> "$rex_init"
+      echo "Added Open File Tree to Rex's command palette ($rex_init)."
+    fi
+    if command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 2>&1; then
+      echo "Reloaded Rex's config."
+    else
+      echo "Run 'rex config reload' (or restart Rex) to load it."
+    fi
+  fi
+elif [ "$palette" = yes ]; then
+  echo "This release of rextree doesn't include the command palette action; try again after the next release." >&2
+fi
+
 echo "In a Claude Code session in Rex, type:  ! rextree open"
+[ "$palette" = yes ] && echo "Or pick Open File Tree in Rex's command palette while you're in that pane."
+exit 0

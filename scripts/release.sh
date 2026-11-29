@@ -33,9 +33,9 @@ for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
   mkdir -p "$stage"
   GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X main.version=$version" -o "$stage/rextree" .
-  cp LICENSE README.md "$stage/"
+  cp LICENSE README.md rex/rextree.lua "$stage/"
   # Files at the top, so `tar -xz -C ~/.local/bin rextree` installs it.
-  tar -C "$stage" -czf "$dist/$name.tar.gz" rextree LICENSE README.md
+  tar -C "$stage" -czf "$dist/$name.tar.gz" rextree rextree.lua LICENSE README.md
   rm -rf "$stage"
   echo "built $name.tar.gz"
 done
@@ -83,6 +83,7 @@ class Rextree < Formula
 
   def install
     bin.install "rextree"
+    pkgshare.install "rextree.lua"
   end
 
   def caveats
@@ -91,6 +92,9 @@ class Rextree < Formula
       To open it with every session, add the plugin:
         claude plugin marketplace add travelingflwr/rex-tree
         claude plugin install rextree@rex-tree
+      To add "Open File Tree" to the Rex command palette, copy
+      #{opt_pkgshare}/rextree.lua into ~/.config/rex/ and add to init.lua:
+        pcall(function() require("rextree").setup{} end)
     EOS
   end
 

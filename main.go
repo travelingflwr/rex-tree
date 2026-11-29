@@ -29,6 +29,8 @@ Usage:
 
 Options for open:
   --ratio N             the tree's share of the pane, in percent (default 28)
+  --block BLOCK         open beside the Claude Code in this Rex pane instead
+                        of the one that ran it (the palette action uses it)
 
 The tree follows the Claude Code session it was opened beside: the files
 Claude edits shimmer yellow and the ones it reads blue, folders open to
@@ -101,15 +103,25 @@ func openCmd(args []string, quiet bool) error {
 	fs := flag.NewFlagSet("rextree open", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ratio := fs.Int("ratio", 28, "")
+	target := fs.String("block", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
 	}
-	adoptRexEnv()
-	block := os.Getenv("REX_BLOCK")
-	if block == "" {
-		return fmt.Errorf("this isn't a Rex pane (no REX_BLOCK); rextree opens beside Claude Code in Rex")
+	var s session
+	var found bool
+	block := *target
+	if block != "" {
+		if s, found = claudeInBlock(block); !found {
+			return fmt.Errorf("there's no Claude Code running in this pane")
+		}
+	} else {
+		adoptRexEnv()
+		block = os.Getenv("REX_BLOCK")
+		if block == "" {
+			return fmt.Errorf("this isn't a Rex pane (no REX_BLOCK); rextree opens beside Claude Code in Rex")
+		}
+		s, found = findClaude(os.Getppid())
 	}
-	s, found := findClaude(os.Getppid())
 	if found && s.Kind != "" && s.Kind != "interactive" {
 		return nil // claude -p and the like: nobody to show a tree to
 	}
