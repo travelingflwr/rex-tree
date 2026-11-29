@@ -33,7 +33,7 @@ Options for open:
                         of the one that ran it (the palette action uses it)
 
 The tree follows the Claude Code session it was opened beside: the files
-Claude edits shimmer yellow and the ones it reads blue, folders open to
+Claude edits shimmer orange and the ones it reads purple, folders open to
 show them, and the pane closes when Claude exits. Press ? in it for keys.
 
 Set REXTREE_AUTO=0 to stop the hook opening it.

@@ -486,7 +486,14 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 	case n.hidden():
 		style = cMuted
 	}
-	if ic := a.g.icon(n); ic != "" {
+	if ic, color := a.g.icon(n); ic != "" {
+		switch {
+		case color == "" || ignored:
+		case n.hidden():
+			iconStyle = color + ";2" // dim, like the name
+		default:
+			iconStyle = color
+		}
 		l.add(iconStyle, ic+" ")
 	}
 

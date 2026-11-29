@@ -3,7 +3,7 @@
 A live file tree for [Claude Code](https://claude.com/claude-code), in a
 Rex pane beside it.
 
-- The files Claude edits shimmer **yellow** and the ones it reads **blue**,
+- The files Claude edits shimmer **orange** and the ones it reads **purple**,
   and folders open to show them. A dot stays on each file Claude touched in
   the last 15 minutes.
 - Git status on every file and folder, with the branch and how far it is
@@ -13,6 +13,9 @@ Rex pane beside it.
   your `$EDITOR`.
 - Press `@` to put a file in Claude's prompt as `@path`.
 - It follows `/clear` and `/resume`, and closes when Claude exits.
+- A Nerd Font icon in its language's color on every file. Set
+  `REXTREE_ICONS=mono` for one color, or `REXTREE_ICONS=plain` for fonts
+  without Nerd Font icons.
 
 It reads Claude Code's own session files, so Claude needs no extra tools
 or prompts. It works on macOS and Linux, including Ubuntu under WSL.
