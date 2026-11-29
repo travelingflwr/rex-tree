@@ -29,7 +29,12 @@ It installs the latest release into `~/.local/bin` (set `REXTREE_DIR` for
 another folder) and checks the download's checksum. Add `-s -- --plugin`
 after `sh` to also add the Claude Code plugin (see below).
 
-**Homebrew:** `brew install travelingflwr/tap/rextree`
+**Homebrew:**
+
+```sh
+brew trust travelingflwr/tap   # newer Homebrew asks you to trust a tap first
+brew install travelingflwr/tap/rextree
+```
 
 **From source:** `go install github.com/travelingflwr/rex-tree@latest`
 
