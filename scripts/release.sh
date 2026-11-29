@@ -53,7 +53,7 @@ fi
 sum() { grep "rextree_$1.tar.gz" "$dist/checksums.txt" | cut -d' ' -f1; }
 url="https://github.com/$repo/releases/download/$version"
 formula=$(cat <<EOF
-class Rdxt < Formula
+class Rextree < Formula
   desc "Live file tree for Claude Code in a Rex pane"
   homepage "https://github.com/$repo"
   version "$plain"
