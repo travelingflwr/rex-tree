@@ -25,6 +25,8 @@ Usage:
   rextree update        update to the latest release
   rextree hook          Claude Code's SessionStart hook: opens the tree
                         when a session starts (the plugin sets it up)
+  rextree back          from a file the tree opened (nvim maps Esc Esc to it):
+                        bring Claude's pane back in its place
   rextree --version
 
 Options for open:
@@ -35,6 +37,11 @@ Options for open:
 The tree follows the Claude Code session it was opened beside: the files
 Claude edits shimmer orange and the ones it reads purple, folders open to
 show them, and the pane closes when Claude exits. Press ? in it for keys.
+
+Enter on a file opens it in the place of Claude's pane, which keeps running:
+Markdown in rdxt, the rest in $EDITOR. Quitting brings Claude back, and so
+does Esc Esc in nvim, which keeps its buffers for the next file. Set
+REXTREE_OPEN=float to open files in a floating window instead.
 
 Set REXTREE_AUTO=0 to stop the hook opening it.
 `
@@ -56,6 +63,10 @@ func main() {
 		hookCmd()
 	case "update":
 		exit(updateCmd())
+	case "hold":
+		exit(holdCmd(args[1:]))
+	case "back":
+		exit(backCmd())
 	default:
 		exit(runCmd(args))
 	}

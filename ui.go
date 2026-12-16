@@ -67,6 +67,9 @@ type app struct {
 	sizing map[string]bool
 	sizeCh chan sizeResult
 
+	nvim  *nvimPane // the nvim files open in, in the place of Claude's pane
+	nvimN int
+
 	out *bufio.Writer
 }
 
@@ -95,6 +98,7 @@ func newApp(dir string, claudePID int, claudeBlock string) *app {
 }
 
 func (a *app) run() error {
+	defer a.closeNvim()
 	fd := int(os.Stdin.Fd())
 	old, err := term.MakeRaw(fd)
 	if err != nil {
@@ -1045,18 +1049,54 @@ func (a *app) openFile(n *node, edit bool) {
 		a.openDefault(n.path)
 		return
 	}
+	pane := a.swapPane()
 	if !edit && markdownExt[ext] {
 		if rdxt, err := exec.LookPath("rdxt"); err == nil {
+			if pane != "" {
+				out, err := exec.Command(rdxt, "open", "--in-place-of", pane, n.path).CombinedOutput()
+				if err == nil {
+					return
+				}
+				if !strings.Contains(string(out), "in-place-of") { // an rdxt from before --in-place-of floats
+					a.say("rdxt: " + strings.TrimSpace(string(out)))
+					return
+				}
+			}
 			if out, err := exec.Command(rdxt, "open", "--float", n.path).CombinedOutput(); err != nil {
 				a.say("rdxt: " + strings.TrimSpace(string(out)))
 			}
 			return
 		}
 	}
-	cmd := append(editor(), n.path)
-	if err := float(os.Getenv("REX_BLOCK"), cmd, filepath.Dir(n.path), n.name); err != nil {
+	ed := editor()
+	var err error
+	switch {
+	case pane != "" && isNvim(ed):
+		err = a.openNvim(ed, pane, n.path)
+	case pane != "":
+		_, err = openInPlaceOf(pane, append(ed, n.path), filepath.Dir(n.path), n.name)
+	default:
+		err = float(os.Getenv("REX_BLOCK"), append(ed, n.path), filepath.Dir(n.path), n.name)
+	}
+	if err != nil {
 		a.say(err.Error())
 	}
+}
+
+// swapPane is the pane a file opens in the place of: Claude's, or the nvim
+// that stands in for it. "" means a floating window, as with REXTREE_OPEN=float
+// or with no Claude pane to stand in for.
+func (a *app) swapPane() string {
+	if os.Getenv("REXTREE_OPEN") == "float" || a.claudeBlock == "" {
+		return ""
+	}
+	if placement(a.claudeBlock) == "placed" {
+		return a.claudeBlock
+	}
+	if a.nvim != nil && placement(a.nvim.block) == "placed" {
+		return a.nvim.block // nvim has Claude's place; quitting what opens there brings nvim back
+	}
+	return ""
 }
 
 // editor is $VISUAL, then $EDITOR, then vi.

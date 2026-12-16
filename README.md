@@ -8,9 +8,12 @@ Rex pane beside it.
   the last 15 minutes.
 - Git status on every file and folder, with the branch and how far it is
   ahead or behind.
-- Press Enter on a file to open it in a floating Rex window: Markdown in
-  [rdxt](https://github.com/travelingflwr/rex-doc), everything else in
-  your `$EDITOR`.
+- Press Enter on a file to open it in the place of Claude's pane, like
+  neo-tree: Markdown in [rdxt](https://github.com/travelingflwr/rex-doc),
+  everything else in your `$EDITOR`. Claude keeps running out of sight and
+  comes back when you quit. In nvim, Esc Esc brings Claude back too, and
+  nvim keeps your buffers for the next file. Set `REXTREE_OPEN=float` to
+  open files in a floating window instead.
 - Press `@` to put a file in Claude's prompt as `@path`.
 - It follows `/clear` and `/resume`, and closes when Claude exits.
 - A Nerd Font icon in its language's color on every file. Set
@@ -113,6 +116,13 @@ it and reads `~/.claude/sessions/<pid>.json` for the session. The tree then
 reads that session's transcript as it grows, and picks out the files that
 Read, Edit, Write, Grep and Glob calls name, and the paths in Bash
 commands. It splits Claude's pane with `rex split`, using `REX_BLOCK`.
+A file opens in a new pane that takes the place of Claude's
+(`session.move_block`), and Claude's pane leaves the window still running
+(`session.detach_block`). The editor runs under `rextree hold`, which puts
+Claude back when it exits or its pane closes. nvim starts with `--listen`,
+so the next file goes to the same nvim, and maps Esc Esc to `rextree back`.
+Markdown opens with `rdxt open --in-place-of`, which does the same.
+
 When a program in a Rex pane, such as T3 Code, starts Claude without
 Rex's environment, rextree finds `REX_BLOCK` on a parent process (Linux and
 WSL).
