@@ -64,6 +64,22 @@ From a Claude Code session in Rex, type:
 
 The tree opens on the right of Claude's pane without taking the focus.
 
+### Open files in Claude's place
+
+Press Enter on a file and it opens where Claude's pane was, the way
+neo-tree opens files beside it. Claude keeps running out of sight.
+
+- **Code** opens in your `$EDITOR`. With nvim, Esc Esc brings Claude back
+  and keeps nvim running with your buffers, so the next file you open goes
+  to the same nvim. Quitting the editor brings Claude back too.
+- **Markdown** opens in [rdxt](https://github.com/travelingflwr/rex-doc)
+  (rex-doc), the Markdown reader for Rex. `q` brings back whatever it
+  stood in for: Claude, or the nvim you had open. rdxt v0.5.0 or later
+  does this; an older rdxt opens in a floating window.
+- **Closing the pane** that stands in for Claude also brings Claude back.
+
+Set `REXTREE_OPEN=float` to open files in a floating window instead.
+
 **To open it with every session**, add the plugin. It adds a SessionStart
 hook that runs `rextree hook`:
 
@@ -97,7 +113,7 @@ you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
 | --- | --- |
 | `↑` `↓` `j` `k` | move |
 | `→` `←` `l` `h` | open or close a folder |
-| Enter, double-click | open the file |
+| Enter, double-click | open the file in Claude's place |
 | `e` | edit in `$EDITOR` |
 | `o` | open in the default app (the Windows app under WSL) |
 | `@` | mention the file in Claude's prompt |
@@ -107,6 +123,7 @@ you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
 | `f` | follow Claude: open the folders it works in |
 | `c` | close every folder |
 | `?` | all the keys |
+| Esc Esc, in nvim | bring Claude back; nvim keeps your buffers |
 | `q` | quit |
 
 ## How it works

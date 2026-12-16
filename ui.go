@@ -616,7 +616,8 @@ func shortAge(d time.Duration) string {
 var helpText = [][2]string{
 	{"↑↓ j k", "move"},
 	{"→ l  ← h", "open or close a folder"},
-	{"enter", "open: Markdown in rdxt, the rest in $EDITOR"},
+	{"enter", "open in Claude's place"},
+	{"esc esc", "in nvim: bring Claude back"},
 	{"e", "edit in $EDITOR"},
 	{"o", "open in the default app"},
 	{"@", "mention in Claude's prompt"},
