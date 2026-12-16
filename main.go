@@ -27,12 +27,17 @@ Usage:
                         when a session starts (the plugin sets it up)
   rextree back          from a file the tree opened (nvim maps Esc Esc to it):
                         bring Claude's pane back in its place
+  rextree mention FILE [FIRST-LAST]
+                        from a file the tree opened (nvim's :Claude runs it):
+                        put @FILE in Claude's prompt and bring Claude back
   rextree --version
 
 Options for open:
   --ratio N             the tree's share of the pane, in percent (default 28)
   --block BLOCK         open beside the Claude Code in this Rex pane instead
                         of the one that ran it (the palette action uses it)
+  --side left|right     which side of Claude the tree opens on (default
+                        right, or $REXTREE_SIDE); m in the tree moves it
 
 The tree follows the Claude Code session it was opened beside: the files
 Claude edits shimmer orange and the ones it reads purple, folders open to
@@ -40,7 +45,9 @@ show them, and the pane closes when Claude exits. Press ? in it for keys.
 
 Enter on a file opens it in the place of Claude's pane, which keeps running:
 Markdown in rdxt, the rest in $EDITOR. Quitting brings Claude back, and so
-does Esc Esc in nvim, which keeps its buffers for the next file. Set
+does Esc Esc in nvim, which keeps its buffers for the next file. In the
+tree, b switches between Claude and nvim, d diffs a file against git HEAD
+in nvim, and m moves the tree to Claude's other side. Set
 REXTREE_OPEN=float to open files in a floating window instead.
 
 Set REXTREE_AUTO=0 to stop the hook opening it.
@@ -67,6 +74,8 @@ func main() {
 		exit(holdCmd(args[1:]))
 	case "back":
 		exit(backCmd())
+	case "mention":
+		exit(mentionCmd(args[1:]))
 	default:
 		exit(runCmd(args))
 	}
@@ -85,6 +94,8 @@ func runCmd(args []string) error {
 	fs.SetOutput(io.Discard)
 	pid := fs.Int("claude-pid", 0, "")
 	block := fs.String("claude-block", "", "")
+	side := fs.String("side", "right", "")
+	ratio := fs.Int("ratio", 28, "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
 	}
@@ -106,7 +117,17 @@ func runCmd(args []string) error {
 			*pid = s.PID
 		}
 	}
-	return newApp(dir, *pid, *block).run()
+	a := newApp(dir, *pid, *block)
+	a.side, a.ratio = sideOr(*side), *ratio
+	return a.run()
+}
+
+// sideOr is the side the tree opens on: right unless left.
+func sideOr(s string) string {
+	if s == "left" {
+		return "left"
+	}
+	return "right"
 }
 
 // openCmd opens the tree in a pane beside the Claude Code that runs it.
@@ -115,8 +136,12 @@ func openCmd(args []string, quiet bool) error {
 	fs.SetOutput(io.Discard)
 	ratio := fs.Int("ratio", 28, "")
 	target := fs.String("block", "", "")
+	side := fs.String("side", os.Getenv("REXTREE_SIDE"), "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
+	}
+	if *side != "" && *side != "left" && *side != "right" {
+		return fmt.Errorf("--side is left or right, not %q", *side)
 	}
 	var s session
 	var found bool
@@ -168,12 +193,12 @@ func openCmd(args []string, quiet bool) error {
 	if err != nil {
 		return err
 	}
-	run := []string{self, "--claude-block", block}
+	run := []string{self, "--claude-block", block, "--side", sideOr(*side), "--ratio", strconv.Itoa(*ratio)}
 	if found {
 		run = append(run, "--claude-pid", strconv.Itoa(s.PID))
 	}
 	run = append(run, dir)
-	a := []string{"split", "-b", block, "--focus=false", "--ratio", strconv.Itoa(*ratio),
+	a := []string{"split", "-b", block, "--split", sideOr(*side), "--focus=false", "--ratio", strconv.Itoa(*ratio),
 		"--label", "files", "-c", dir, "--json", "--"}
 	out, err := rex(append(a, run...)...)
 	if err != nil {

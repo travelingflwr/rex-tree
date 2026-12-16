@@ -80,6 +80,31 @@ neo-tree opens files beside it. Claude keeps running out of sight.
 
 Set `REXTREE_OPEN=float` to open files in a floating window instead.
 
+### With nvim
+
+- **The tree follows nvim.** The file nvim shows is bold and underlined in
+  the tree, and the tree opens its folders to show it. Saving a file
+  refreshes git status.
+- **`b`** in the tree switches between Claude and nvim, and the focus stays
+  in the tree.
+- **`d`** in the tree shows the file's changes against git HEAD, in nvim,
+  side by side in a tab of its own: HEAD on the left, your file on the
+  right. Made for reviewing what Claude changed. `:tabclose` closes it.
+- **`:Claude`** in nvim puts `@file` in Claude's prompt and brings Claude
+  back. With a range, such as a visual selection or `:10,20Claude`, it adds
+  the lines: `@ui.go (lines 10-20)`.
+- **Fresh buffers.** nvim reloads files Claude changed while it waited out
+  of sight.
+- nvim starts in the tree's folder, so `:e` and pickers work from the
+  project root.
+
+### On the left
+
+`rextree open --side left`, or `REXTREE_SIDE=left` in your shell, opens the
+tree on Claude's left, like neo-tree. Press `m` in the tree to move it to
+the other side at any time. The palette action takes `side = "left"` in
+`setup{}`.
+
 **To open it with every session**, add the plugin. It adds a SessionStart
 hook that runs `rextree hook`:
 
@@ -123,7 +148,11 @@ you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
 | `f` | follow Claude: open the folders it works in |
 | `c` | close every folder |
 | `?` | all the keys |
+| `b` | switch between Claude and nvim |
+| `d` | diff against git HEAD, in nvim |
+| `m` | move the tree to Claude's other side |
 | Esc Esc, in nvim | bring Claude back; nvim keeps your buffers |
+| `:Claude`, in nvim | put `@file` (and a range's lines) in Claude's prompt |
 | `q` | quit |
 
 ## How it works
@@ -138,6 +167,9 @@ A file opens in a new pane that takes the place of Claude's
 (`session.detach_block`). The editor runs under `rextree hold`, which puts
 Claude back when it exits or its pane closes. nvim starts with `--listen`,
 so the next file goes to the same nvim, and maps Esc Esc to `rextree back`.
+A small Lua file it loads at start tells the tree, through a file, which
+buffer nvim shows and when it saves, and adds `:Claude`, which runs
+`rextree mention`.
 Markdown opens with `rdxt open --in-place-of`, which does the same.
 
 When a program in a Rex pane, such as T3 Code, starts Claude without

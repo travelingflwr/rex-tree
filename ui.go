@@ -67,8 +67,11 @@ type app struct {
 	sizing map[string]bool
 	sizeCh chan sizeResult
 
-	nvim  *nvimPane // the nvim files open in, in the place of Claude's pane
-	nvimN int
+	nvim   *nvimPane // the nvim files open in, in the place of Claude's pane
+	nvimN  int
+	active string // the file nvim shows
+	side   string // "left" or "right" of Claude
+	ratio  int    // the tree's share of the space, in percent
 
 	out *bufio.Writer
 }
@@ -202,6 +205,7 @@ func (a *app) poll() {
 		}
 	}
 	a.primed = true
+	a.followNvim()
 	if a.root.refresh() {
 		a.needsDraw = true
 	}
@@ -533,6 +537,8 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 		}
 	case touched && age < tintFor:
 		l.add(base, name)
+	case n.path == a.active:
+		l.add(strings.TrimPrefix(style+";1;4", ";"), name) // the file nvim shows
 	default:
 		l.add(style, name)
 	}
@@ -618,6 +624,9 @@ var helpText = [][2]string{
 	{"→ l  ← h", "open or close a folder"},
 	{"enter", "open in Claude's place"},
 	{"esc esc", "in nvim: bring Claude back"},
+	{"b", "switch between Claude and nvim"},
+	{"m", "move the tree to Claude's other side"},
+	{"d", "diff against HEAD, in nvim"},
 	{"e", "edit in $EDITOR"},
 	{"o", "open in the default app"},
 	{"@", "mention in Claude's prompt"},
@@ -925,6 +934,12 @@ func (a *app) key(k key) {
 	case "f":
 		a.follow = !a.follow
 		a.say(map[bool]string{true: "Following Claude", false: "Not following Claude"}[a.follow])
+	case "b":
+		a.toggleEditor()
+	case "m":
+		a.moveSide()
+	case "d":
+		a.diff(n)
 	case "c":
 		a.root.collapseAll()
 		a.cur = 0
@@ -1073,7 +1088,7 @@ func (a *app) openFile(n *node, edit bool) {
 	var err error
 	switch {
 	case pane != "" && isNvim(ed):
-		err = a.openNvim(ed, pane, n.path)
+		err = a.openNvim(ed, pane, n.path, "")
 	case pane != "":
 		_, err = openInPlaceOf(pane, append(ed, n.path), filepath.Dir(n.path), n.name)
 	default:

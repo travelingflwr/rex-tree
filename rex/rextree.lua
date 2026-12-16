@@ -4,12 +4,13 @@
 --
 --     pcall(function() require("rextree").setup{} end)
 --
--- setup{ bin = "/path/to/rextree", key = "alt+cmd+e" } picks the program
--- and binds a key. Both are optional.
+-- setup{ bin = "/path/to/rextree", key = "alt+cmd+e", side = "left" } picks
+-- the program, binds a key, and opens the tree on Claude's left. All are
+-- optional.
 
 local M = {}
 
-local config = { bin = nil, key = nil }
+local config = { bin = nil, key = nil, side = nil }
 
 local function home() return os.getenv("HOME") or "" end
 
@@ -37,7 +38,12 @@ rex.action{
   keywords = "rextree file tree files claude explorer sidebar",
   run = function(ctx)
     if not (ctx and ctx.block_id) then error("run Open File Tree from a Claude Code pane", 0) end
-    local r, err = rex.exec({ bin(), "open", "--block", ctx.block_id }, { timeout = 15 })
+    local cmd = { bin(), "open", "--block", ctx.block_id }
+    if config.side then
+      table.insert(cmd, "--side")
+      table.insert(cmd, config.side)
+    end
+    local r, err = rex.exec(cmd, { timeout = 15 })
     if r == nil then error("couldn't run rextree: " .. tostring(err), 0) end
     if not r.ok then
       local msg = (r.stderr ~= "" and r.stderr or r.stdout):gsub("^rextree: ", ""):gsub("%s+$", "")
@@ -49,6 +55,7 @@ rex.action{
 function M.setup(opts)
   opts = opts or {}
   config.bin = opts.bin
+  config.side = opts.side
   if opts.key then rex.bind(opts.key, "rextree_open") end
   return M
 end

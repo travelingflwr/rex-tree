@@ -15,8 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -210,73 +208,34 @@ func backCmd() error {
 	return err
 }
 
-// --- nvim ---
-
-// nvimPane is the nvim the tree opens files in. It stays running, out of the
-// window, after Esc Esc, so its buffers wait for the next file.
-type nvimPane struct {
-	bin   string
-	block string
-	sock  string
-}
-
-// nvimSetup maps Esc Esc, in a file's window, to give the pane back.
-const nvimSetup = `lua vim.keymap.set("n", "<Esc><Esc>", function() ` +
-	`if vim.bo.buftype == "" then vim.fn.jobstart({ vim.env.REXTREE_BIN, "back" }) end ` +
-	`end, { desc = "rextree: back to Claude" })`
-
-func isNvim(cmd []string) bool {
-	return len(cmd) > 0 && filepath.Base(cmd[0]) == "nvim"
-}
-
-// openNvim shows path in the tree's nvim, in the place of pane: the nvim out
-// of the window comes back, or a new one starts.
-func (a *app) openNvim(ed []string, pane, path string) error {
-	if n := a.nvim; n != nil {
-		switch placement(n.block) {
-		case "detached":
-			if placement(pane) != "placed" {
-				break
-			}
-			if err := swapIn(n.block, pane); err != nil {
-				return err
-			}
-			fallthrough
-		case "placed":
-			if err := exec.Command(n.bin, "--server", n.sock, "--remote", path).Run(); err != nil {
-				return err
-			}
-			_, err := rex("focus", n.block)
-			return err
-		}
-		a.nvim = nil
+// moveSide moves the tree to the other side of the pane beside it: Claude,
+// or what stands in for Claude.
+func (a *app) moveSide() {
+	self := os.Getenv("REX_BLOCK")
+	holder := a.claudeBlock
+	if placement(holder) != "placed" && a.nvim != nil && placement(a.nvim.block) == "placed" {
+		holder = a.nvim.block
 	}
-	sock := filepath.Join(os.TempDir(), fmt.Sprintf("rextree-nvim-%d-%d.sock", os.Getpid(), a.nvimN))
-	a.nvimN++
-	os.Remove(sock)
-	cmd := append(append([]string{}, ed...), "--listen", sock, "-c", nvimSetup, path)
-	block, err := openInPlaceOf(pane, cmd, filepath.Dir(path), "nvim")
+	if self == "" || placement(holder) != "placed" {
+		a.say("No Claude pane to move beside")
+		return
+	}
+	s, err := sessionOf(self)
 	if err != nil {
-		return err
-	}
-	a.nvim = &nvimPane{bin: ed[0], block: block, sock: sock}
-	return nil
-}
-
-// closeNvim runs when the tree closes: an nvim out of the window quits when
-// it has nothing to lose, or comes back beside the tree.
-func (a *app) closeNvim() {
-	n := a.nvim
-	if n == nil || placement(n.block) != "detached" {
+		a.say(err.Error())
 		return
 	}
-	out, err := exec.Command(n.bin, "--server", n.sock, "--remote-expr",
-		`luaeval("#vim.tbl_filter(function(b) return vim.bo[b].modified end, vim.api.nvim_list_bufs())")`).Output()
-	if err == nil && strings.TrimSpace(string(out)) == "0" {
-		exec.Command(n.bin, "--server", n.sock, "--remote-send", "<C-\\><C-N>:qa<CR>").Run()
+	side, ratio := "before", float64(a.ratio)/100
+	next := "left"
+	if a.side == "left" {
+		side, ratio, next = "after", 1-ratio, "right"
+	}
+	if err := call(self, "session.move_block", map[string]any{
+		"session_id": s, "block_id": self, "anchor_block_id": holder, "side": side, "ratio": ratio,
+	}, nil); err != nil {
+		a.say(err.Error())
 		return
 	}
-	if self := os.Getenv("REX_BLOCK"); self != "" {
-		putAfter(n.block, self)
-	}
+	a.side = next
+	a.say("The tree is on the " + next)
 }
