@@ -54,7 +54,7 @@ sum() { grep "rextree_$1.tar.gz" "$dist/checksums.txt" | cut -d' ' -f1; }
 url="https://github.com/$repo/releases/download/$version"
 formula=$(cat <<EOF
 class Rextree < Formula
-  desc "Live file tree for Claude Code in a Rex pane"
+  desc "Live file tree for Claude Code and Codex in a Rex pane"
   homepage "https://github.com/$repo"
   version "$plain"
   license "MIT"
@@ -88,10 +88,12 @@ class Rextree < Formula
 
   def caveats
     <<~EOS
-      In a Claude Code session in Rex, type:  ! rextree open
+      In a Claude Code or Codex session in Rex, type:  ! rextree open
       To open it with every session, add the plugin:
         claude plugin marketplace add travelingflwr/rex-tree
         claude plugin install rextree@rex-tree
+      For Codex, add its SessionStart hook, then trust it in /hooks in Codex:
+        rextree setup codex
       To add "Open File Tree" to the Rex command palette, copy
       #{opt_pkgshare}/rextree.lua into ~/.config/rex/ and add to init.lua:
         pcall(function() require("rextree").setup{} end)
