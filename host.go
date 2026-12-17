@@ -163,10 +163,60 @@ func hostInBlock(block string) harness {
 	return nil
 }
 
-// isCodex is true for the Codex program, not the node launcher before it.
+// isCodex is true for the Codex program in a pane: not the node launcher
+// before it, and not the app server that runs its hooks and ! commands.
 func isCodex(pid int) bool {
 	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && filepath.Base(strings.TrimSpace(string(out))) == "codex"
+	return err == nil && filepath.Base(strings.TrimSpace(string(out))) == "codex" && !isCodexServer(pid)
+}
+
+// isCodexServer is true for Codex's app server.
+func isCodexServer(pid int) bool {
+	out, _ := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	return strings.Contains(string(out), "codex") && strings.Contains(string(out), "app-server")
+}
+
+// underCodexServer is true when Codex's app server started this process:
+// a hook or a ! command. Its Rex variables belong to whichever pane started
+// the server, so they can't be trusted.
+func underCodexServer() bool {
+	pid := os.Getppid()
+	for i := 0; i < 64 && pid > 1; i++ {
+		if isCodexServer(pid) {
+			return true
+		}
+		pid = parentOf(pid)
+	}
+	return false
+}
+
+// codexPane finds the Rex pane of the Codex working in dir: one without a
+// tree first, then the one working, then the one with the latest news.
+func codexPane(dir string) *agent {
+	scan, ok := scanAgents("")
+	if !ok {
+		return nil
+	}
+	dir = filepath.Clean(dir)
+	better := func(g, p *agent) bool {
+		if p == nil {
+			return true
+		}
+		if gt, pt := g.hasTree(), p.hasTree(); gt != pt {
+			return !gt
+		}
+		if gw, pw := g.State == "working", p.State == "working"; gw != pw {
+			return gw
+		}
+		return g.Updated.After(p.Updated)
+	}
+	var pick *agent
+	for _, g := range scan.agents {
+		if g.App == "codex" && g.Cwd == dir && better(g, pick) {
+			pick = g
+		}
+	}
+	return pick
 }
 
 // cwdOf is a process's folder, or "" when it can't tell.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var version = "dev"
@@ -174,6 +175,14 @@ func openCmd(args []string, quiet bool) error {
 		if host = hostInBlock(block); host == nil && fs.NArg() == 0 {
 			return fmt.Errorf("there's no Claude Code or Codex running in this pane")
 		}
+	} else if underCodexServer() {
+		// A ! command in Codex: its app server ran it, outside the pane.
+		cwd, _ := os.Getwd()
+		g := codexPane(cwd)
+		if g == nil {
+			return fmt.Errorf("couldn't find this Codex's pane in Rex (looked for Codex in %s)", cwd)
+		}
+		block, host = g.Block, newCodexHost(g.PID, g.Block)
 	} else {
 		adoptRexEnv()
 		block = os.Getenv("REX_BLOCK")
@@ -283,12 +292,35 @@ func hookCmd(args []string) {
 		Transcript string `json:"transcript_path"`
 		SessionID  string `json:"session_id"`
 	}
-	json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&in)
+	raw, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	if bg := os.Getenv("REXTREE_HOOK_INPUT"); bg != "" {
+		raw = []byte(bg)
+	}
+	json.Unmarshal(raw, &in)
 	if os.Getenv("REXTREE_AUTO") == "0" || in.Source == "compact" {
 		return
 	}
 	if len(args) > 0 && args[0] == "codex" {
-		codexHook(in.Cwd, in.Transcript, in.SessionID)
+		if os.Getenv("REXTREE_HOOK_INPUT") == "" {
+			// Codex may run the hook before its pane says it's Codex, and
+			// waits for hooks, so the looking goes on in the background.
+			self, err := os.Executable()
+			if err != nil {
+				return
+			}
+			cmd := exec.Command(self, "hook", "codex")
+			cmd.Env = append(os.Environ(), "REXTREE_HOOK_INPUT="+string(raw))
+			detach(cmd)
+			if cmd.Start() == nil {
+				cmd.Process.Release()
+			}
+			return
+		}
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+			if codexHook(in.Cwd, in.Transcript, in.SessionID) {
+				return
+			}
+		}
 		return
 	}
 	adoptRexEnv()
@@ -313,36 +345,13 @@ func hookCmd(args []string) {
 // Rex variables of whichever pane started it, so the pane comes from Rex:
 // a Codex in the session's folder, without a tree, and the one that most
 // recently started working.
-func codexHook(cwd, transcript, sessionID string) {
+func codexHook(cwd, transcript, sessionID string) bool {
 	if cwd == "" {
-		return
+		return true // nothing to look for
 	}
-	cwd = filepath.Clean(cwd)
-	scan, ok := scanAgents("")
-	if !ok {
-		return
-	}
-	// Panes without a tree first, then working, then the latest news.
-	better := func(g, p *agent) bool {
-		if p == nil {
-			return true
-		}
-		if gt, pt := g.hasTree(), p.hasTree(); gt != pt {
-			return !gt
-		}
-		if gw, pw := g.State == "working", p.State == "working"; gw != pw {
-			return gw
-		}
-		return g.Updated.After(p.Updated)
-	}
-	var pick *agent
-	for _, g := range scan.agents {
-		if g.App == "codex" && g.Cwd == cwd && better(g, pick) {
-			pick = g
-		}
-	}
+	pick := codexPane(cwd)
 	if pick == nil {
-		return
+		return false
 	}
 	// Tell the tree which rollout is this session's: Codex starts a new one
 	// on /new and /resume, in the same process.
@@ -358,7 +367,7 @@ func codexHook(cwd, transcript, sessionID string) {
 		os.WriteFile(codexHint(pick.Block), []byte(p+"\n"), 0o644)
 	}
 	if pick.hasTree() {
-		return
+		return true
 	}
 	dir := cwd
 	if top := gitTop(cwd); top != "" {
@@ -367,6 +376,7 @@ func codexHook(cwd, transcript, sessionID string) {
 	if err := openCmd([]string{"--block", pick.Block, "--codex-pid", strconv.Itoa(pick.PID), dir}, true); err != nil {
 		fmt.Fprintln(os.Stderr, "rextree:", err)
 	}
+	return true
 }
 
 // hasTree is true when a tree is open beside the agent's pane.

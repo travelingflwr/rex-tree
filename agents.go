@@ -36,14 +36,17 @@ for _, s in ipairs(list.sessions) do
       local st = m("program_status")
       local rec = st and st.records and st.records[1]
       local app = rec and (rec.effective_app or rec.app)
+      local pr = m("process")
+      local fg = pr and pr.foreground
+      -- Codex says what it is a moment after it starts; its process sooner.
+      if not app and fg and fg.name == "codex" then app = "codex" end
       if app then
-        local pr = m("process")
-        local fg = pr and pr.foreground
         local t = m("title")
         out[#out + 1] = {
           session_id = s.session_id, session = s.label, block_id = b.block_id,
           window_id = b.window_id, placement = b.placement, owner = b.owner,
-          app = app, state = rec.state, kind = rec.kind, msg = rec.msg, updated_at = rec.updated_at,
+          app = app, state = rec and rec.state or "idle", kind = rec and rec.kind,
+          msg = rec and rec.msg, updated_at = rec and rec.updated_at,
           pid = fg and fg.pid, process = fg and fg.name, cwd = fg and fg.cwd,
           title = t and t.title,
         }

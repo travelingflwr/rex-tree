@@ -2,7 +2,13 @@
 
 package main
 
-import "syscall"
+import (
+	"os/exec"
+	"syscall"
+)
+
+// detach lets a command outlive this process and its session.
+func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // alive reports whether a process is still running.
 func alive(pid int) bool {
