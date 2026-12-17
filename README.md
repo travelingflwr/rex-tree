@@ -158,7 +158,11 @@ Codex asks you to trust a new hook: open `/hooks` in Codex and trust it.
 > **The tree opens after your first message, not when Codex starts.**
 > Codex only starts its session, and runs its hooks, when you send it
 > something. To have the tree sooner, type `rextree open` at Codex's
-> prompt before your first message. In nvim, `:Agent` does what `:Claude` does, for any agent.
+> prompt before your first message.
+
+The hook takes `REXTREE_SIDE` and rextree's other settings from the
+environment Codex started in, so the tree opens on the same side as it
+does beside Claude. In nvim, `:Agent` does what `:Claude` does, for any agent.
 
 ## Keys
 

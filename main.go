@@ -157,11 +157,14 @@ func openCmd(args []string, quiet bool) error {
 	fs.SetOutput(io.Discard)
 	ratio := fs.Int("ratio", 28, "")
 	target := fs.String("block", "", "")
-	side := fs.String("side", os.Getenv("REXTREE_SIDE"), "")
+	side := fs.String("side", "", "")
 	agentPID := fs.Int("agent-pid", 0, "")
 	codexPID := fs.Int("codex-pid", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
+	}
+	if *side == "" {
+		*side = os.Getenv("REXTREE_SIDE")
 	}
 	if *side != "" && *side != "left" && *side != "right" {
 		return fmt.Errorf("--side is left or right, not %q", *side)
@@ -184,6 +187,7 @@ func openCmd(args []string, quiet bool) error {
 			return fmt.Errorf("couldn't find this Codex's pane in Rex (looked for Codex in %s)", cwd)
 		}
 		block, host = g.Block, newCodexHost(g.PID, g.Block)
+		adoptAgentEnv(g.PID)
 	} else {
 		adoptRexEnv()
 		block = os.Getenv("REX_BLOCK")
@@ -227,7 +231,19 @@ func openCmd(args []string, quiet bool) error {
 	if err != nil {
 		return err
 	}
-	run := []string{self, "--claude-block", block, "--side", sideOr(*side), "--ratio", strconv.Itoa(*ratio)}
+	run := []string{self}
+	// The tree runs in Rex's environment, not the shell's: pass on the
+	// settings it reads.
+	var pass []string
+	for _, k := range []string{"REXTREE_OPEN", "REXTREE_ICONS"} {
+		if v := os.Getenv(k); v != "" {
+			pass = append(pass, k+"="+v)
+		}
+	}
+	if len(pass) > 0 {
+		run = append(append([]string{"env"}, pass...), run...)
+	}
+	run = append(run, "--claude-block", block, "--side", sideOr(*side), "--ratio", strconv.Itoa(*ratio))
 	if host != nil {
 		run = append(run, host.flag(), strconv.Itoa(host.pid()))
 	} else if *agentPID > 0 {
@@ -355,6 +371,12 @@ func codexHook(cwd, transcript, sessionID string) bool {
 	if pick == nil {
 		return false
 	}
+	// The app server isn't the shell Codex started in: take rextree's
+	// settings from the Codex in the pane, as the Claude hook does.
+	adoptAgentEnv(pick.PID)
+	if os.Getenv("REXTREE_AUTO") == "0" {
+		return true
+	}
 	// Tell the tree which rollout is this session's: Codex starts a new one
 	// on /new and /resume, in the same process.
 	p := transcript
@@ -393,4 +415,16 @@ func (g *agent) hasTree() bool {
 func forgetRexPane() {
 	os.Unsetenv("REX_BLOCK")
 	os.Unsetenv("REX_SESSION")
+}
+
+// adoptAgentEnv takes rextree's settings from the agent's process, when
+// this one runs outside the agent's shell (Codex's app server).
+func adoptAgentEnv(pid int) {
+	for _, k := range []string{"REXTREE_SIDE", "REXTREE_OPEN", "REXTREE_ICONS", "REXTREE_AUTO"} {
+		if os.Getenv(k) == "" {
+			if v := envOf(pid, k); v != "" {
+				os.Setenv(k, v)
+			}
+		}
+	}
 }
