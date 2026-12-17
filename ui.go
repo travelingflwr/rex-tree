@@ -37,6 +37,8 @@ type app struct {
 
 	claudePID   int
 	claudeBlock string
+	hostPID     int // an agent other than Claude that the tree stands beside
+	ag          agentsState
 	sess        session
 	tails       map[string]*tail
 	tailsAt     time.Time
@@ -92,6 +94,7 @@ func newApp(dir string, claudePID int, claudeBlock string) *app {
 		sizes:       map[string]dirSize{},
 		sizing:      map[string]bool{},
 		sizeCh:      make(chan sizeResult, 64),
+		ag:          agentsState{ch: make(chan agentScan, 1)},
 	}
 	a.git.top = gitTop(dir)
 	if claudePID > 0 {
@@ -150,6 +153,8 @@ func (a *app) run() error {
 			a.sizes[r.path] = dirSize{size: r.size, at: time.Now()}
 			delete(a.sizing, r.path)
 			a.needsDraw = true
+		case s := <-a.ag.ch:
+			a.gotAgents(s)
 		case g := <-a.gitCh:
 			a.git, a.gitBusy = g, false
 			a.needsDraw = true
@@ -189,6 +194,12 @@ func (a *app) poll() {
 			a.tailsAt = time.Time{}
 		}
 	}
+	if a.hostPID > 0 && !alive(a.hostPID) {
+		a.quit = true
+		return
+	}
+	a.pollAgents()
+	a.followLogs()
 	if a.sess.SessionID != "" && time.Since(a.tailsAt) > 5*time.Second {
 		a.tailsAt = time.Now()
 		for _, p := range a.sess.transcripts() {
@@ -351,6 +362,8 @@ func (a *app) draw() {
 		lines = append(lines, a.helpLines(w, body)...)
 	case a.filter:
 		lines = append(lines, a.filterLines(w, body)...)
+	case a.ag.view:
+		lines = append(lines, a.agentLines(w, body)...)
 	default:
 		now := time.Now()
 		live := a.liveDirs(now)
@@ -441,7 +454,7 @@ func (a *app) header(w int) []string {
 	var l5 line
 	l5.add(cMuted, "   Name")
 	l5.right(cMuted, "Size", w-1)
-	return []string{l1.b.String(), l2.b.String(), "", l4.b.String(), l5.b.String()}
+	return []string{l1.b.String(), l2.b.String(), a.agentsLine(w), l4.b.String(), l5.b.String()}
 }
 
 // liveDirs are folders holding something Claude touched a moment ago, so a
@@ -510,6 +523,10 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 		name += " →"
 	}
 	right := 4 + sizeW + 1
+	mark, markStyle := a.badge(n)
+	if mark != "" {
+		right += 2
+	}
 	name = truncate(name, w-l.w-right)
 
 	ev, touched := a.touched[n.path]
@@ -543,8 +560,17 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 		l.add(style, name)
 	}
 
-	l.pad(w - right)
+	if mark != "" {
+		l.add(markStyle, " "+mark)
+	}
+	l.pad(w - 4 - sizeW - 1)
 	dot, dotStyle := " ", ""
+	if e, ok := a.ag.edits[n.path]; ok {
+		dot, dotStyle = "◆", cOther // another agent edited it
+		if now.Sub(e.at) > tintFor {
+			dotStyle += ";2"
+		}
+	}
 	if t, ok := a.touched[n.path]; ok && now.Sub(t.at) < dotFor {
 		dot, dotStyle = "●", cRead
 		if t.kind == kWrite {
@@ -585,6 +611,9 @@ func (a *app) footer(w int) string {
 	switch {
 	case a.toast != "" && time.Since(a.toastAt) < 3*time.Second:
 		l.add(statusColor['A'], " "+truncate(a.toast, w-2))
+	case !a.ag.view && !a.filter && !a.help && a.otherSelected():
+		s, _ := a.otherFooter(w)
+		return s
 	case a.lastEv.path != "" && time.Since(a.lastEv.at) < 10*time.Minute:
 		verb, st := "Read", cRead
 		switch a.lastEv.kind {
@@ -630,6 +659,7 @@ var helpText = [][2]string{
 	{"e", "edit in $EDITOR"},
 	{"o", "open in the default app"},
 	{"@", "mention in Claude's prompt"},
+	{"a", "agents: go to one, or mark it read"},
 	{"y  Y", "copy the relative or full path"},
 	{"/", "find a file"},
 	{".", "show or hide dotfiles"},
@@ -640,6 +670,8 @@ var helpText = [][2]string{
 	{"", ""},
 	{"", "Claude's edits shimmer orange, reads purple."},
 	{"", "M modified · ? new · • changes inside"},
+	{"", "▲ needs you ● working ✔ done: other agents"},
+	{"", "◆ a file another agent edited"},
 }
 
 func (a *app) helpLines(w, body int) []string {
@@ -847,6 +879,14 @@ func (a *app) key(k key) {
 		a.filterKey(k)
 		return
 	}
+	if a.ag.view {
+		if k.name == "click" && k.y <= headLines {
+			a.ag.view = false
+		} else {
+			a.agentKey(k)
+			return
+		}
+	}
 	if a.help {
 		a.help = false
 		if k.name == "?" || k.name == "esc" || k.name == "q" {
@@ -947,6 +987,8 @@ func (a *app) key(k key) {
 		a.root.load()
 		a.startGit()
 		a.say("Reloaded")
+	case "a":
+		a.openAgents()
 	case "?":
 		a.help = true
 	case "click":
@@ -976,6 +1018,9 @@ func (a *app) click(k key) {
 			}
 			x -= bw + 2
 		}
+		return
+	case k.y == 3:
+		a.openAgents()
 		return
 	case k.y == 4:
 		if !a.filter {

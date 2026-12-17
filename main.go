@@ -30,12 +30,14 @@ Usage:
   rextree mention FILE [FIRST-LAST]
                         from a file the tree opened (nvim's :Claude runs it):
                         put @FILE in Claude's prompt and bring Claude back
+  rextree agents        print the Claude Code and Codex agents in Rex, as JSON
   rextree --version
 
 Options for open:
   --ratio N             the tree's share of the pane, in percent (default 28)
   --block BLOCK         open beside the Claude Code in this Rex pane instead
-                        of the one that ran it (the palette action uses it)
+                        of the one that ran it (the palette action uses it);
+                        beside another agent, such as Codex, give DIR too
   --side left|right     which side of Claude the tree opens on (default
                         right, or $REXTREE_SIDE); m in the tree moves it
 
@@ -76,6 +78,8 @@ func main() {
 		exit(backCmd())
 	case "mention":
 		exit(mentionCmd(args[1:]))
+	case "agents":
+		exit(agentsCmd())
 	default:
 		exit(runCmd(args))
 	}
@@ -94,6 +98,7 @@ func runCmd(args []string) error {
 	fs.SetOutput(io.Discard)
 	pid := fs.Int("claude-pid", 0, "")
 	block := fs.String("claude-block", "", "")
+	agentPID := fs.Int("agent-pid", 0, "")
 	side := fs.String("side", "right", "")
 	ratio := fs.Int("ratio", 28, "")
 	if err := fs.Parse(args); err != nil {
@@ -118,6 +123,7 @@ func runCmd(args []string) error {
 		}
 	}
 	a := newApp(dir, *pid, *block)
+	a.hostPID = *agentPID
 	a.side, a.ratio = sideOr(*side), *ratio
 	return a.run()
 }
@@ -137,6 +143,7 @@ func openCmd(args []string, quiet bool) error {
 	ratio := fs.Int("ratio", 28, "")
 	target := fs.String("block", "", "")
 	side := fs.String("side", os.Getenv("REXTREE_SIDE"), "")
+	agentPID := fs.Int("agent-pid", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
 	}
@@ -147,7 +154,8 @@ func openCmd(args []string, quiet bool) error {
 	var found bool
 	block := *target
 	if block != "" {
-		if s, found = claudeInBlock(block); !found {
+		// Another agent, such as Codex, needs its folder named.
+		if s, found = claudeInBlock(block); !found && fs.NArg() == 0 {
 			return fmt.Errorf("there's no Claude Code running in this pane")
 		}
 	} else {
@@ -196,9 +204,11 @@ func openCmd(args []string, quiet bool) error {
 	run := []string{self, "--claude-block", block, "--side", sideOr(*side), "--ratio", strconv.Itoa(*ratio)}
 	if found {
 		run = append(run, "--claude-pid", strconv.Itoa(s.PID))
+	} else if *agentPID > 0 {
+		run = append(run, "--agent-pid", strconv.Itoa(*agentPID))
 	}
 	run = append(run, dir)
-	a := []string{"split", "-b", block, "--split", sideOr(*side), "--focus=false", "--ratio", strconv.Itoa(*ratio),
+	a := []string{"split", "-s", block, "-b", block, "--split", sideOr(*side), "--focus=false", "--ratio", strconv.Itoa(*ratio),
 		"--label", "files", "-c", dir, "--json", "--"}
 	out, err := rex(append(a, run...)...)
 	if err != nil {

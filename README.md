@@ -15,6 +15,11 @@ Rex pane beside it.
   nvim keeps your buffers for the next file. Set `REXTREE_OPEN=float` to
   open files in a floating window instead.
 - Press `@` to put a file in Claude's prompt as `@path`.
+- **Your other agents, Claude Code and Codex, in the tree.** A folder that
+  an agent works in shows its state: ▲ needs you, ● working, ✔ done. A ◆
+  marks a file another agent edited in the last 15 minutes, so two agents
+  don't collide. Press `a` to list every agent and jump to one, in
+  whichever session and tab it is, with a tree on its left.
 - It follows `/clear` and `/resume`, and closes when Claude exits.
 - A Nerd Font icon in its language's color on every file. Set
   `REXTREE_ICONS=mono` for one color, or `REXTREE_ICONS=plain` for fonts
@@ -142,6 +147,7 @@ you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
 | `e` | edit in `$EDITOR` |
 | `o` | open in the default app (the Windows app under WSL) |
 | `@` | mention the file in Claude's prompt |
+| `a` | list your other agents: Enter goes to one, `i` marks a done one read |
 | `y` `Y` | copy the relative or full path |
 | `/` | find a file by name |
 | `.` | show or hide dotfiles |
@@ -154,6 +160,28 @@ you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
 | Esc Esc, in nvim | bring Claude back; nvim keeps your buffers |
 | `:Claude`, in nvim | put `@file` (and a range's lines) in Claude's prompt |
 | `q` | quit |
+
+### Your other agents
+
+Every Claude Code and Codex session running in Rex, in any session or tab,
+shows in the tree:
+
+- **On folders.** A folder an agent works in shows the agent's state: ▲
+  needs you, ✖ failed, ● working, ✔ done, ○ idle. A closed folder shows the
+  state of the agents inside it, the one that most needs you first. The
+  line under the branch counts the agents in the tree.
+- **On files.** ◆ marks a file another agent edited in the last 15 minutes,
+  wherever that agent works, and the footer names the agent when you
+  select the file. A tree opened higher up, such as `rextree ~/Projects`,
+  becomes a map of every agent.
+- **`a` lists them**, those in this tree first. Enter goes to the agent: its
+  session and tab come to the front in the Rex app you use the tree from,
+  and a tree opens on its left if it has none. `i` marks a done agent as
+  read, so it shows as idle. An agent says it's done when its turn ends but
+  never that you read the result, so a day later the tree counts it idle
+  anyway.
+
+`rextree agents` prints the same list as JSON, for scripts.
 
 ## How it works
 
@@ -171,6 +199,18 @@ A small Lua file it loads at start tells the tree, through a file, which
 buffer nvim shows and when it saves, and adds `:Claude`, which runs
 `rextree mention`.
 Markdown opens with `rdxt open --in-place-of`, which does the same.
+
+For the other agents, one Lua script run with `rex do` reads every pane's
+program status (the OSC 7501 reports Claude Code and Codex send), its
+foreground process and its title, about every two seconds. Claude Code's
+transcripts come from `~/.claude/sessions/<pid>.json`, as above. Codex
+doesn't say which transcript is whose, so the tree takes the one a
+`codex resume` names, or else the newest one started in the agent's folder,
+and reads the files its patches add, change or delete, and that its shell
+commands write with `>` or `sed -i`. Going to an agent moves Rex's focus
+and asks the app, with `client.perform`, to show that session's tab.
+Marking one read writes the idle report to the agent's terminal, where Rex
+reads it like the agent's own.
 
 When a program in a Rex pane, such as T3 Code, starts Claude without
 Rex's environment, rextree finds `REX_BLOCK` on a parent process (Linux and
