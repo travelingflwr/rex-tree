@@ -182,6 +182,8 @@ shows in the tree:
   anyway.
 
 `rextree agents` prints the same list as JSON, for scripts.
+For the same list on your phone, as a widget, see
+[rex-agent-feed](https://github.com/travelingflwr/rex-agent-feed).
 
 ## How it works
 
