@@ -1,5 +1,5 @@
 -- rextree in the Rex command palette: "Open File Tree" opens the tree beside
--- the Claude Code in the pane you're in, the same as `! rextree open`.
+-- the Claude Code or Codex in the pane you're in, the same as `! rextree open`.
 -- Copy this file into ~/.config/rex/ and add to init.lua:
 --
 --     pcall(function() require("rextree").setup{} end)
@@ -33,11 +33,11 @@ end
 rex.action{
   name = "rextree_open",
   title = "Open File Tree",
-  description = "rextree beside the Claude Code in this pane: the files it reads and edits light up",
+  description = "rextree beside the Claude Code or Codex in this pane: the files it reads and edits light up",
   category = "rextree",
-  keywords = "rextree file tree files claude explorer sidebar",
+  keywords = "rextree file tree files claude codex explorer sidebar",
   run = function(ctx)
-    if not (ctx and ctx.block_id) then error("run Open File Tree from a Claude Code pane", 0) end
+    if not (ctx and ctx.block_id) then error("run Open File Tree from a Claude Code or Codex pane", 0) end
     local cmd = { bin(), "open", "--block", ctx.block_id }
     if config.side then
       table.insert(cmd, "--side")

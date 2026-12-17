@@ -71,3 +71,23 @@ func TestAgentNamePrefersTheTitle(t *testing.T) {
 		t.Errorf("name %q", n)
 	}
 }
+
+func TestCodexEventsReadsAndWrites(t *testing.T) {
+	cwd := "/r"
+	got := map[string]kind{}
+	for _, line := range []string{
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat src/a.go > out.txt\",\"workdir\":\"/w\"}"}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"sed -n 1,5p b.rs\"]}"}}`,
+		"{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"input\":\"text((await tools.exec_command({cmd:`head docs/x.md`})).output)\"}}",
+	} {
+		for _, ev := range codexEvents([]byte(line), &cwd) {
+			got[ev.path] = ev.kind
+		}
+	}
+	want := map[string]kind{"/w/src/a.go": kRead, "/w/out.txt": kWrite, "/r/b.rs": kRead, "/r/docs/x.md": kRead}
+	for p, k := range want {
+		if got[p] != k {
+			t.Errorf("%s: got %v want %v (all: %v)", p, got[p], k, got)
+		}
+	}
+}

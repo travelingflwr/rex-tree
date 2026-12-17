@@ -1,7 +1,7 @@
 # rex-tree
 
-A live file tree for [Claude Code](https://claude.com/claude-code), in a
-Rex pane beside it.
+A live file tree for [Claude Code](https://claude.com/claude-code) and
+[Codex](https://github.com/openai/codex), in a Rex pane beside it.
 
 - The files Claude edits shimmer **orange** and the ones it reads **purple**,
   and folders open to show them. A dot stays on each file Claude touched in
@@ -20,6 +20,9 @@ Rex pane beside it.
   marks a file another agent edited in the last 15 minutes, so two agents
   don't collide. Press `a` to list every agent and jump to one, in
   whichever session and tab it is, with a tree on its left.
+- **Beside Codex too.** Everything here works the same next to Codex: its
+  patches and shell commands shimmer, Enter swaps files into its place,
+  and the tree closes when Codex exits. See [With Codex](#with-codex).
 - It follows `/clear` and `/resume`, and closes when Claude exits.
 - A Nerd Font icon in its language's color on every file. Set
   `REXTREE_ICONS=mono` for one color, or `REXTREE_ICONS=plain` for fonts
@@ -135,7 +138,23 @@ pcall(function() require("rextree").setup{} end)
 ```
 
 Run `rex config reload`, then pick **Open File Tree** in the palette while
-you're in a Claude Code pane. `setup{ key = "alt+cmd+e" }` binds a key too.
+you're in a Claude Code or Codex pane. `setup{ key = "alt+cmd+e" }` binds a
+key too.
+
+### With Codex
+
+From Codex in Rex, `! rextree open` opens the tree the same way. To open it
+with every Codex session, add rextree's SessionStart hook to
+`~/.codex/hooks.json`:
+
+```sh
+rextree setup codex
+```
+
+Codex asks you to trust a new hook: open `/hooks` in Codex and trust it.
+Codex starts a session, and runs the hook, when you send its first
+message, so the tree appears then. `rextree setup codex --remove` takes
+the hook out. In nvim, `:Agent` does what `:Claude` does, for any agent.
 
 ## Keys
 
@@ -213,6 +232,21 @@ commands write with `>` or `sed -i`. Going to an agent moves Rex's focus
 and asks the app, with `client.perform`, to show that session's tab.
 Marking one read writes the idle report to the agent's terminal, where Rex
 reads it like the agent's own.
+
+Beside Codex, the tree follows the Codex process in the pane and reads its
+rollout in `~/.codex/sessions` for the files its patches touch and the
+paths its shell commands name. Codex runs hooks in its app server, not in
+your pane, and the server keeps the Rex variables of whichever pane started
+it, so `rextree hook codex` asks Rex for the Codex panes in the session's
+folder and takes the one without a tree that most recently started working.
+It leaves the rollout's path beside the tree's state, so the tree follows
+`/new` and `/resume` too.
+
+**Other agents** plug in the same way: a type in `host.go` that finds the
+agent's process and reads its transcript, and a hook or a palette action
+that runs `rextree open`. Without one, `rextree open --block BLOCK DIR`
+opens a tree beside any pane: it shows git status and other agents' marks,
+and closes with the pane's program when given `--agent-pid`.
 
 When a program in a Rex pane, such as T3 Code, starts Claude without
 Rex's environment, rextree finds `REX_BLOCK` on a parent process (Linux and

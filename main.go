@@ -16,15 +16,18 @@ import (
 
 var version = "dev"
 
-const usage = `rextree: a live file tree for Claude Code, in a Rex pane.
+const usage = `rextree: a live file tree for Claude Code and Codex, in a Rex pane.
 
 Usage:
-  rextree open [DIR]    open the tree beside this Claude Code session
-                        (run it from Claude: ! rextree open)
+  rextree open [DIR]    open the tree beside this Claude Code or Codex
+                        session (run it from the agent: ! rextree open)
   rextree [DIR]         show the tree in this pane
   rextree update        update to the latest release
   rextree hook          Claude Code's SessionStart hook: opens the tree
                         when a session starts (the plugin sets it up)
+  rextree hook codex    the same for Codex
+  rextree setup codex   add that hook to Codex's hooks.json
+                        (--remove takes it out)
   rextree back          from a file the tree opened (nvim maps Esc Esc to it):
                         bring Claude's pane back in its place
   rextree mention FILE [FIRST-LAST]
@@ -35,15 +38,15 @@ Usage:
 
 Options for open:
   --ratio N             the tree's share of the pane, in percent (default 28)
-  --block BLOCK         open beside the Claude Code in this Rex pane instead
-                        of the one that ran it (the palette action uses it);
-                        beside another agent, such as Codex, give DIR too
+  --block BLOCK         open beside the agent in this Rex pane instead of
+                        the one that ran it (the palette action uses it);
+                        beside an agent it doesn't know, give DIR too
   --side left|right     which side of Claude the tree opens on (default
                         right, or $REXTREE_SIDE); m in the tree moves it
 
-The tree follows the Claude Code session it was opened beside: the files
-Claude edits shimmer orange and the ones it reads purple, folders open to
-show them, and the pane closes when Claude exits. Press ? in it for keys.
+The tree follows the Claude Code or Codex session it was opened beside:
+the files the agent edits shimmer orange and the ones it reads purple,
+folders open to show them, and the pane closes when the agent exits. Press ? in it for keys.
 
 Enter on a file opens it in the place of Claude's pane, which keeps running:
 Markdown in rdxt, the rest in $EDITOR. Quitting brings Claude back, and so
@@ -69,9 +72,11 @@ func main() {
 	case "open":
 		exit(openCmd(args[1:], false))
 	case "hook":
-		hookCmd()
+		hookCmd(args[1:])
 	case "update":
 		exit(updateCmd())
+	case "setup":
+		exit(setupCmd(args[1:]))
 	case "hold":
 		exit(holdCmd(args[1:]))
 	case "back":
@@ -97,6 +102,7 @@ func runCmd(args []string) error {
 	fs := flag.NewFlagSet("rextree", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	pid := fs.Int("claude-pid", 0, "")
+	codexPID := fs.Int("codex-pid", 0, "")
 	block := fs.String("claude-block", "", "")
 	agentPID := fs.Int("agent-pid", 0, "")
 	side := fs.String("side", "right", "")
@@ -116,13 +122,21 @@ func runCmd(args []string) error {
 		return fmt.Errorf("%s isn't a folder", dir)
 	}
 	adoptRexEnv()
-	if *pid == 0 {
-		// Run by hand from Claude's pane: follow that Claude.
-		if s, ok := findClaude(os.Getppid()); ok {
-			*pid = s.PID
+	var host harness
+	switch {
+	case *pid > 0:
+		if s, ok := readSession(*pid); ok {
+			host = &claudeHost{s}
+		} else {
+			host = &claudeHost{session{PID: *pid}}
 		}
+	case *codexPID > 0:
+		host = newCodexHost(*codexPID, *block)
+	default:
+		// Run by hand from an agent's pane: follow that agent.
+		host = findHost(os.Getppid(), os.Getenv("REX_BLOCK"))
 	}
-	a := newApp(dir, *pid, *block)
+	a := newApp(dir, host, *block)
 	a.hostPID = *agentPID
 	a.side, a.ratio = sideOr(*side), *ratio
 	return a.run()
@@ -144,37 +158,39 @@ func openCmd(args []string, quiet bool) error {
 	target := fs.String("block", "", "")
 	side := fs.String("side", os.Getenv("REXTREE_SIDE"), "")
 	agentPID := fs.Int("agent-pid", 0, "")
+	codexPID := fs.Int("codex-pid", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, usage)
 	}
 	if *side != "" && *side != "left" && *side != "right" {
 		return fmt.Errorf("--side is left or right, not %q", *side)
 	}
-	var s session
-	var found bool
+	var host harness
 	block := *target
-	if block != "" {
-		// Another agent, such as Codex, needs its folder named.
-		if s, found = claudeInBlock(block); !found && fs.NArg() == 0 {
-			return fmt.Errorf("there's no Claude Code running in this pane")
+	if block != "" && *codexPID > 0 {
+		host = newCodexHost(*codexPID, block)
+	} else if block != "" {
+		// An agent the tree doesn't follow needs its folder named.
+		if host = hostInBlock(block); host == nil && fs.NArg() == 0 {
+			return fmt.Errorf("there's no Claude Code or Codex running in this pane")
 		}
 	} else {
 		adoptRexEnv()
 		block = os.Getenv("REX_BLOCK")
 		if block == "" {
-			return fmt.Errorf("this isn't a Rex pane (no REX_BLOCK); rextree opens beside Claude Code in Rex")
+			return fmt.Errorf("this isn't a Rex pane (no REX_BLOCK); rextree opens beside Claude Code or Codex in Rex")
 		}
-		s, found = findClaude(os.Getppid())
+		host = findHost(os.Getppid(), block)
 	}
-	if found && s.Kind != "" && s.Kind != "interactive" {
-		return nil // claude -p and the like: nobody to show a tree to
+	if host != nil && !host.interactive() {
+		return nil // claude -p, codex exec and the like: nobody to show a tree to
 	}
 	dir := ""
 	switch {
 	case fs.NArg() > 0:
 		dir = fs.Arg(0)
-	case found:
-		dir = s.Cwd
+	case host != nil && host.cwd() != "":
+		dir = host.cwd()
 	default:
 		dir, _ = os.Getwd()
 	}
@@ -202,8 +218,8 @@ func openCmd(args []string, quiet bool) error {
 		return err
 	}
 	run := []string{self, "--claude-block", block, "--side", sideOr(*side), "--ratio", strconv.Itoa(*ratio)}
-	if found {
-		run = append(run, "--claude-pid", strconv.Itoa(s.PID))
+	if host != nil {
+		run = append(run, host.flag(), strconv.Itoa(host.pid()))
 	} else if *agentPID > 0 {
 		run = append(run, "--agent-pid", strconv.Itoa(*agentPID))
 	}
@@ -257,30 +273,104 @@ func statePath(block string) string {
 	return filepath.Join(dir, "rex-tree", name)
 }
 
-// hookCmd is Claude Code's SessionStart hook. It never prints to stdout
-// (Claude would read it) and never fails the session.
-func hookCmd() {
+// hookCmd is the SessionStart hook of Claude Code (`rextree hook`) and of
+// Codex (`rextree hook codex`). It never prints to stdout (the agent would
+// read it) and never fails the session.
+func hookCmd(args []string) {
 	var in struct {
-		Source string `json:"source"`
-		Cwd    string `json:"cwd"`
+		Source     string `json:"source"`
+		Cwd        string `json:"cwd"`
+		Transcript string `json:"transcript_path"`
+		SessionID  string `json:"session_id"`
 	}
 	json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&in)
-	if os.Getenv("REXTREE_AUTO") == "0" || in.Source == "clear" || in.Source == "compact" {
-		return // the tree follows /clear and compaction on its own
-	}
-	adoptRexEnv()
-	if os.Getenv("REX_BLOCK") == "" {
+	if os.Getenv("REXTREE_AUTO") == "0" || in.Source == "compact" {
 		return
 	}
-	var args []string
+	if len(args) > 0 && args[0] == "codex" {
+		codexHook(in.Cwd, in.Transcript, in.SessionID)
+		return
+	}
+	adoptRexEnv()
+	if os.Getenv("REX_BLOCK") == "" || in.Source == "clear" {
+		return // the tree follows /clear on its own
+	}
+	var dir []string
 	if in.Cwd != "" {
 		if top := gitTop(in.Cwd); top != "" {
-			args = []string{top}
+			dir = []string{top}
 		} else {
-			args = []string{in.Cwd}
+			dir = []string{in.Cwd}
 		}
 	}
-	if err := openCmd(args, true); err != nil {
+	if err := openCmd(dir, true); err != nil {
 		fmt.Fprintln(os.Stderr, "rextree:", err)
 	}
+}
+
+// codexHook opens the tree beside the Codex whose session started. Codex
+// runs hooks in its app server, not in the pane, and the server keeps the
+// Rex variables of whichever pane started it, so the pane comes from Rex:
+// a Codex in the session's folder, without a tree, and the one that most
+// recently started working.
+func codexHook(cwd, transcript, sessionID string) {
+	if cwd == "" {
+		return
+	}
+	cwd = filepath.Clean(cwd)
+	scan, ok := scanAgents("")
+	if !ok {
+		return
+	}
+	// Panes without a tree first, then working, then the latest news.
+	better := func(g, p *agent) bool {
+		if p == nil {
+			return true
+		}
+		if gt, pt := g.hasTree(), p.hasTree(); gt != pt {
+			return !gt
+		}
+		if gw, pw := g.State == "working", p.State == "working"; gw != pw {
+			return gw
+		}
+		return g.Updated.After(p.Updated)
+	}
+	var pick *agent
+	for _, g := range scan.agents {
+		if g.App == "codex" && g.Cwd == cwd && better(g, pick) {
+			pick = g
+		}
+	}
+	if pick == nil {
+		return
+	}
+	// Tell the tree which rollout is this session's: Codex starts a new one
+	// on /new and /resume, in the same process.
+	p := transcript
+	if p == "" && sessionID != "" {
+		found, _ := filepath.Glob(filepath.Join(codexHome(), "sessions", "*", "*", "*", "rollout-*"+sessionID+".jsonl"))
+		if len(found) > 0 {
+			p = found[0]
+		}
+	}
+	if p != "" {
+		os.MkdirAll(filepath.Dir(codexHint(pick.Block)), 0o755)
+		os.WriteFile(codexHint(pick.Block), []byte(p+"\n"), 0o644)
+	}
+	if pick.hasTree() {
+		return
+	}
+	dir := cwd
+	if top := gitTop(cwd); top != "" {
+		dir = top
+	}
+	if err := openCmd([]string{"--block", pick.Block, "--codex-pid", strconv.Itoa(pick.PID), dir}, true); err != nil {
+		fmt.Fprintln(os.Stderr, "rextree:", err)
+	}
+}
+
+// hasTree is true when a tree is open beside the agent's pane.
+func (g *agent) hasTree() bool {
+	prev, err := os.ReadFile(statePath(g.Block))
+	return err == nil && blockAlive(strings.TrimSpace(string(prev)))
 }

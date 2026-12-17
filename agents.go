@@ -265,55 +265,16 @@ func codexCwd(path string) string {
 // to, in an apply_patch call or in a patch that code mode builds as a string.
 var codexPatchRe = regexp.MustCompile(`\*\*\* (?:Add|Update|Delete) File: ([^\n\\"]+)|\*\*\* Move to: ([^\n\\"]+)`)
 
-// codexEdits returns the files a Codex rollout line writes, as best it can:
-// patches, and shell redirections and sed -i in the commands it runs.
+// codexEdits returns the files a Codex rollout line writes.
 func codexEdits(line []byte, l *agentLog) ([]string, time.Time) {
-	var v struct {
-		Timestamp time.Time `json:"timestamp"`
-		Type      string    `json:"type"`
-		Payload   struct {
-			Type      string `json:"type"`
-			Cwd       string `json:"cwd"`
-			Input     string `json:"input"`
-			Arguments string `json:"arguments"`
-		} `json:"payload"`
-	}
-	if json.Unmarshal(line, &v) != nil {
-		return nil, time.Time{}
-	}
-	if v.Type == "turn_context" && v.Payload.Cwd != "" {
-		l.cwd = v.Payload.Cwd
-		return nil, time.Time{}
-	}
-	if v.Type != "response_item" || (v.Payload.Type != "custom_tool_call" && v.Payload.Type != "function_call") {
-		return nil, time.Time{}
-	}
-	text := v.Payload.Input + v.Payload.Arguments
 	var out []string
-	for _, m := range codexPatchRe.FindAllStringSubmatch(text, -1) {
-		p := strings.TrimSpace(m[1] + m[2])
-		if p = absPath(p, l.cwd); p != "" {
-			out = append(out, p)
+	var at time.Time
+	for _, ev := range codexEvents(line, &l.cwd) {
+		if ev.kind == kWrite {
+			out, at = append(out, ev.path), ev.at
 		}
 	}
-	var args struct {
-		Cmd     string `json:"cmd"`
-		Workdir string `json:"workdir"`
-	}
-	if json.Unmarshal([]byte(v.Payload.Arguments), &args) == nil && args.Cmd != "" {
-		dir := args.Workdir
-		if dir == "" {
-			dir = l.cwd
-		}
-		for _, w := range bashPaths(args.Cmd) {
-			if w.write {
-				if p := absPath(w.path, dir); p != "" {
-					out = append(out, p)
-				}
-			}
-		}
-	}
-	return out, v.Timestamp
+	return out, at
 }
 
 // claudeEdits returns the files a Claude Code transcript line writes.

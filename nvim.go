@@ -47,13 +47,16 @@ vim.keymap.set("n", "<Esc><Esc>", function()
 end, { desc = "rextree: back to Claude" })
 -- :Claude puts @file in Claude's prompt, with the lines of a range, and
 -- goes to Claude.
-vim.api.nvim_create_user_command("Claude", function(o)
+-- :Agent does the same for any agent, such as Codex.
+local function mention(o)
   local name = vim.api.nvim_buf_get_name(0)
   if name == "" then return end
   local args = { "mention", vim.fn.fnamemodify(name, ":.") }
   if o.range > 0 then table.insert(args, o.line1 .. "-" .. o.line2) end
   rextree(unpack(args))
-end, { range = true, desc = "rextree: mention this file in Claude's prompt" })
+end
+vim.api.nvim_create_user_command("Claude", mention, { range = true, desc = "rextree: mention this file in Claude's prompt" })
+vim.api.nvim_create_user_command("Agent", mention, { range = true, desc = "rextree: mention this file in the agent's prompt" })
 note("buf")
 `
 
@@ -171,7 +174,7 @@ func (a *app) toggleEditor() {
 			a.say(err.Error())
 			return
 		}
-		a.say("Claude")
+		a.say(a.hostName())
 	case placement(n.block) == "detached" && placement(a.claudeBlock) == "placed":
 		if err := swapIn(n.block, a.claudeBlock); err != nil {
 			a.say(err.Error())
@@ -193,7 +196,7 @@ func (a *app) diff(node *node) {
 	ed := editor()
 	pane := a.swapPane()
 	if !isNvim(ed) || pane == "" {
-		a.say("The diff opens in nvim, in Claude's place")
+		a.say("The diff opens in nvim, in " + a.hostName() + "'s place")
 		return
 	}
 	if a.git.top == "" {

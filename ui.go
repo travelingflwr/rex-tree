@@ -35,11 +35,10 @@ type app struct {
 	gitBusy bool
 	gitDue  time.Time
 
-	claudePID   int
-	claudeBlock string
-	hostPID     int // an agent other than Claude that the tree stands beside
+	host        harness // the agent the tree follows, or nil
+	claudeBlock string  // the host's pane (named for Claude, the first host)
+	hostPID     int     // an agent the tree only closes with
 	ag          agentsState
-	sess        session
 	tails       map[string]*tail
 	tailsAt     time.Time
 	touched     map[string]event // the last thing Claude did to each path
@@ -78,12 +77,12 @@ type app struct {
 	out *bufio.Writer
 }
 
-func newApp(dir string, claudePID int, claudeBlock string) *app {
+func newApp(dir string, host harness, claudeBlock string) *app {
 	a := &app{
 		rootDir:     dir,
 		root:        newRoot(dir),
 		gitCh:       make(chan gitState, 1),
-		claudePID:   claudePID,
+		host:        host,
 		claudeBlock: claudeBlock,
 		tails:       map[string]*tail{},
 		touched:     map[string]event{},
@@ -97,9 +96,6 @@ func newApp(dir string, claudePID int, claudeBlock string) *app {
 		ag:          agentsState{ch: make(chan agentScan, 1)},
 	}
 	a.git.top = gitTop(dir)
-	if claudePID > 0 {
-		a.sess, _ = readSession(claudePID)
-	}
 	return a
 }
 
@@ -183,14 +179,13 @@ func (a *app) run() error {
 
 // poll follows Claude (its session, transcripts and process) and the files.
 func (a *app) poll() {
-	if a.claudePID > 0 {
-		if !alive(a.claudePID) {
+	if a.host != nil {
+		if !alive(a.host.pid()) {
 			a.quit = true
 			return
 		}
-		if s, ok := readSession(a.claudePID); ok && s.SessionID != a.sess.SessionID {
-			a.sess = s // /clear or /resume: a new transcript
-			a.tails = map[string]*tail{}
+		if a.host.update() {
+			a.tails = map[string]*tail{} // /clear or /resume: a new transcript
 			a.tailsAt = time.Time{}
 		}
 	}
@@ -200,9 +195,9 @@ func (a *app) poll() {
 	}
 	a.pollAgents()
 	a.followLogs()
-	if a.sess.SessionID != "" && time.Since(a.tailsAt) > 5*time.Second {
+	if a.host != nil && time.Since(a.tailsAt) > 5*time.Second {
 		a.tailsAt = time.Now()
-		for _, p := range a.sess.transcripts() {
+		for _, p := range a.host.transcripts() {
 			if a.tails[p] == nil {
 				a.tails[p] = &tail{path: p}
 			}
@@ -210,7 +205,7 @@ func (a *app) poll() {
 	}
 	for _, t := range a.tails {
 		for _, line := range t.lines() {
-			for _, ev := range toolEvents(line) {
+			for _, ev := range a.host.events(line) {
 				a.record(ev)
 			}
 		}
@@ -629,8 +624,8 @@ func (a *app) footer(w int) string {
 		l.add(cMuted, ago)
 	default:
 		hint := " ?: shortcuts"
-		if a.claudePID == 0 {
-			hint += " · no Claude session"
+		if a.host == nil {
+			hint += " · no agent session"
 		}
 		l.add(cMuted, truncate(hint, w))
 	}
@@ -679,7 +674,7 @@ func (a *app) helpLines(w, body int) []string {
 	for _, kv := range helpText {
 		var l line
 		l.add(cAccentB, " "+runewidth.FillRight(kv[0], 10))
-		l.add("", truncate(kv[1], w-12))
+		l.add("", truncate(strings.ReplaceAll(kv[1], "Claude", a.hostName()), w-12))
 		out = append(out, l.b.String())
 	}
 	for len(out) < body {
@@ -973,7 +968,7 @@ func (a *app) key(k key) {
 		a.say(map[bool]string{true: "Showing dotfiles", false: "Hiding dotfiles"}[a.showHidden])
 	case "f":
 		a.follow = !a.follow
-		a.say(map[bool]string{true: "Following Claude", false: "Not following Claude"}[a.follow])
+		a.say(map[bool]string{true: "Following ", false: "Not following "}[a.follow] + a.hostName())
 	case "b":
 		a.toggleEditor()
 	case "m":
@@ -1200,7 +1195,10 @@ func (a *app) mention(p string) {
 		a.copy(p)
 		return
 	}
-	dir := a.sess.Cwd
+	dir := ""
+	if a.host != nil {
+		dir = a.host.cwd()
+	}
 	if dir == "" {
 		dir = a.rootDir
 	}
@@ -1213,7 +1211,7 @@ func (a *app) mention(p string) {
 		return
 	}
 	rex("focus", a.claudeBlock)
-	a.say("Sent @" + rel + " to Claude")
+	a.say("Sent @" + rel + " to " + a.hostName())
 }
 
 // copy puts text on the clipboard with OSC 52, which Rex passes on.
@@ -1221,4 +1219,12 @@ func (a *app) copy(s string) {
 	a.out.WriteString("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(s)) + "\x07")
 	a.out.Flush()
 	a.say("Copied " + s)
+}
+
+// hostName is the agent's name for people, Claude when there's none.
+func (a *app) hostName() string {
+	if a.host != nil {
+		return a.host.name()
+	}
+	return "Claude"
 }

@@ -217,7 +217,7 @@ func (a *app) moveSide() {
 		holder = a.nvim.block
 	}
 	if self == "" || placement(holder) != "placed" {
-		a.say("No Claude pane to move beside")
+		a.say("No " + a.hostName() + " pane to move beside")
 		return
 	}
 	s, err := sessionOf(self)

@@ -107,7 +107,7 @@ func (a *app) followLogs() {
 	for _, g := range a.ag.scan.agents {
 		// Agents edit outside their folder too, so every one is followed,
 		// and only the edits that land in the tree count.
-		if a.isHost(g) && a.sess.SessionID != "" {
+		if a.isHost(g) && a.host != nil {
 			continue
 		}
 		seen[g.Block] = true
