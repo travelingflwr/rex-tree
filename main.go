@@ -176,7 +176,8 @@ func openCmd(args []string, quiet bool) error {
 			return fmt.Errorf("there's no Claude Code or Codex running in this pane")
 		}
 	} else if underCodexServer() {
-		// A ! command in Codex: its app server ran it, outside the pane.
+		// A command in Codex: its app server ran it, outside the pane.
+		forgetRexPane()
 		cwd, _ := os.Getwd()
 		g := codexPane(cwd)
 		if g == nil {
@@ -301,6 +302,7 @@ func hookCmd(args []string) {
 		return
 	}
 	if len(args) > 0 && args[0] == "codex" {
+		forgetRexPane()
 		if os.Getenv("REXTREE_HOOK_INPUT") == "" {
 			// Codex may run the hook before its pane says it's Codex, and
 			// waits for hooks, so the looking goes on in the background.
@@ -383,4 +385,12 @@ func codexHook(cwd, transcript, sessionID string) bool {
 func (g *agent) hasTree() bool {
 	prev, err := os.ReadFile(statePath(g.Block))
 	return err == nil && blockAlive(strings.TrimSpace(string(prev)))
+}
+
+// forgetRexPane drops the Rex pane variables Codex's app server passes on:
+// they name whichever pane started the server, which may be long closed,
+// and rex then can't tell which session is meant.
+func forgetRexPane() {
+	os.Unsetenv("REX_BLOCK")
+	os.Unsetenv("REX_SESSION")
 }
