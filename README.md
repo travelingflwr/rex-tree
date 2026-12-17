@@ -22,7 +22,8 @@ A live file tree for [Claude Code](https://claude.com/claude-code) and
   whichever session and tab it is, with a tree on its left.
 - **Beside Codex too.** Everything here works the same next to Codex: its
   patches and shell commands shimmer, Enter swaps files into its place,
-  and the tree closes when Codex exits. See [With Codex](#with-codex).
+  and the tree closes when Codex exits. With the hook, it opens after
+  your first message. See [With Codex](#with-codex).
 - It follows `/clear` and `/resume`, and closes when Claude exits.
 - A Nerd Font icon in its language's color on every file. Set
   `REXTREE_ICONS=mono` for one color, or `REXTREE_ICONS=plain` for fonts
@@ -152,9 +153,12 @@ rextree setup codex
 ```
 
 Codex asks you to trust a new hook: open `/hooks` in Codex and trust it.
-Codex starts a session, and runs the hook, when you send its first
-message, so the tree appears then. `rextree setup codex --remove` takes
-the hook out. In nvim, `:Agent` does what `:Claude` does, for any agent.
+`rextree setup codex --remove` takes the hook out.
+
+> **The tree opens after your first message, not when Codex starts.**
+> Codex only starts its session, and runs its hooks, when you send it
+> something. To have the tree sooner, type `rextree open` at Codex's
+> prompt before your first message. In nvim, `:Agent` does what `:Claude` does, for any agent.
 
 ## Keys
 
