@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestToolEvents(t *testing.T) {
@@ -135,5 +136,28 @@ func TestParseKeys(t *testing.T) {
 	want := []key{{name: "j"}, {name: "up"}, {name: "click", x: 5, y: 7}, {name: "wheelup"}, {name: "enter"}, {name: "esc"}, {name: "é"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseKeys = %v, want %v", got, want)
+	}
+}
+
+// With Claude in its place (or no Claude pane), q quits at once.
+func TestQQuitsWhenNothingStandsIn(t *testing.T) {
+	a := &app{}
+	a.key(key{name: "q"})
+	if !a.quit {
+		t.Fatal("q didn't quit")
+	}
+}
+
+// A second q soon after the first quits; another key in between cancels it.
+func TestSecondQQuits(t *testing.T) {
+	a := &app{quitAsk: time.Now()}
+	a.key(key{name: "q"})
+	if !a.quit {
+		t.Fatal("second q didn't quit")
+	}
+	a = &app{quitAsk: time.Now()}
+	a.key(key{name: "j"})
+	if !a.quitAsk.IsZero() {
+		t.Fatal("j didn't cancel the pending quit")
 	}
 }

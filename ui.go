@@ -61,6 +61,7 @@ type app struct {
 	clickAt   time.Time
 	clickRow  int
 	quit      bool
+	quitAsk   time.Time // when q last asked to be pressed again
 	needsDraw bool
 
 	g      glyphs
@@ -661,7 +662,7 @@ var helpText = [][2]string{
 	{"f", "follow Claude: open folders it works in"},
 	{"c", "close every folder"},
 	{"r", "reload"},
-	{"q", "quit"},
+	{"q", "quit (twice while a file has Claude's place)"},
 	{"", ""},
 	{"", "Claude's edits shimmer orange, reads purple."},
 	{"", "M modified · ? new · • changes inside"},
@@ -893,9 +894,12 @@ func (a *app) key(k key) {
 		n = a.rows[a.cur]
 	}
 	page := a.bodyHeight()
+	if k.name != "q" {
+		a.quitAsk = time.Time{}
+	}
 	switch k.name {
 	case "q":
-		a.quit = true
+		a.pressQ()
 	case "up", "k":
 		a.cur--
 	case "down", "j":
@@ -1137,6 +1141,30 @@ func (a *app) openFile(n *node, edit bool) {
 	if err != nil {
 		a.say(err.Error())
 	}
+}
+
+// pressQ quits, but while a document has Claude's place it asks for a second
+// q first: a q meant for nvim or rdxt beside the tree shouldn't close it.
+func (a *app) pressQ() {
+	if !a.quitAsk.IsZero() && time.Since(a.quitAsk) < 3*time.Second {
+		a.quit = true
+		return
+	}
+	if !a.standingIn() {
+		a.quit = true
+		return
+	}
+	a.quitAsk = time.Now()
+	a.say("Press q again to close the tree")
+}
+
+// standingIn says whether something has Claude's place in the window: nvim,
+// rdxt or an editor the tree opened there.
+func (a *app) standingIn() bool {
+	if a.claudeBlock == "" {
+		return false
+	}
+	return placement(a.claudeBlock) == "detached"
 }
 
 // swapPane is the pane a file opens in the place of: Claude's, or the nvim

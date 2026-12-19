@@ -186,7 +186,7 @@ does beside Claude. In nvim, `:Agent` does what `:Claude` does, for any agent.
 | `m` | move the tree to Claude's other side |
 | Esc Esc, in nvim | bring Claude back; nvim keeps your buffers |
 | `:Claude`, in nvim | put `@file` (and a range's lines) in Claude's prompt |
-| `q` | quit |
+| `q` | quit. While a file has Claude's place, press `q` twice: one stray `q` meant for nvim or rdxt won't close the tree |
 
 ### Your other agents
 
