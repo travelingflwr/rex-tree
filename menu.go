@@ -58,6 +58,9 @@ func (a *app) menuItems(n *node, apps []appInfo) []menuItem {
 	}
 	host := a.hostName()
 	if n.dir {
+		if a.canMove() { // the first thing a folder offers, when Claude is beside it
+			add("move", "Move "+host+" here", "/cd "+shortHome(p), "terminal")
+		}
 		if mac {
 			add("finder", "Open in Finder", shortHome(p), "folder")
 		} else {
@@ -102,6 +105,7 @@ func (a *app) menuItems(n *node, apps []appInfo) []menuItem {
 	if a.host != nil && a.claudeBlock != "" {
 		add("mention", "Mention in "+host+"'s prompt", "@"+rel, "person")
 	}
+
 	if a.claudeBlock != "" {
 		add("insert", "Type the path at the prompt beside", shellQuote(rel), "terminal")
 	}
@@ -137,6 +141,8 @@ func (a *app) runMenu(id, p string) {
 		a.diff(n)
 	case id == "mention":
 		a.mention(p)
+	case id == "move":
+		a.moveHost(p)
 	case id == "insert":
 		a.insertPath(p)
 	case id == "copy-rel":
