@@ -7,26 +7,27 @@ import (
 	"strings"
 )
 
-// Colors, as SGR parameters. Truecolor, in the One Dark family that
-// claude-code-filetree uses: blue folders, purple reads, orange writes.
+// Colors, as SGR parameters, by the terminal's own color names, so the tree
+// follows the Rex theme (Plumage's rule: the theme decides, no hex). Color
+// means something: blue folders, cyan for what Claude reads, yellow for
+// what it edits (work), and git's colors for status.
 const (
-	cAccent   = "38;2;97;175;239"   // folders, the repo name
-	cAccentB  = "1;38;2;97;175;239" // folder names
-	cBranch   = "1;38;2;229;192;123"
-	cMuted    = "38;2;127;132;142" // sizes, labels, hidden files
-	cFaint    = "38;2;92;99;112"   // ignored files, placeholders
-	cText     = ""                 // the terminal's own color
-	cRead     = "38;2;198;120;221"
-	cReadHi   = "1;38;2;235;180;255"
-	cWrite    = "38;2;209;154;102"
-	cWriteHi  = "1;38;2;255;196;120"
-	cSelectBg = "48;2;44;49;60"
-	cHeadLine = "38;2;62;68;81"
+	cAccent   = "34"   // folders, the repo name
+	cAccentB  = "1;34" // folder names
+	cBranch   = "1"    // the branch: a title, bold in the terminal's color
+	cMuted    = "2"    // sizes, labels, hidden files
+	cFaint    = "2;90" // ignored files, placeholders, hints
+	cText     = ""     // the terminal's own color
+	cRead     = "36"
+	cReadHi   = "1;96"
+	cWrite    = "33"
+	cWriteHi  = "1;93"
+	cSelectBg = "100" // the picked row: the theme's bright black behind it
 )
 
 var statusColor = map[byte]string{
-	'M': "38;2;229;192;123", 'A': "38;2;152;195;121", '?': "38;2;152;195;121",
-	'D': "38;2;224;108;117", 'R': "38;2;86;182;194", 'U': "38;2;224;108;117",
+	'M': "33", 'A': "32", '?': "32",
+	'D': "31", 'R': "36", 'U': "31",
 }
 
 // glyphs is the icon set: Nerd Font icons, or plain Unicode for fonts
@@ -42,13 +43,13 @@ type glyphs struct {
 
 func pickGlyphs() glyphs {
 	if os.Getenv("REXTREE_ICONS") == "plain" {
-		return glyphs{repo: "◆", branch: "⎇", search: "⌕", closed: "▸", open: "▾",
-			hidden: "◌", collapse: "⊟", reload: "↻", clean: "◆", dirty: "●"}
+		return glyphs{repo: "⌂", branch: "⎇", search: "⌕", closed: "▸", open: "▾",
+			hidden: "◌", collapse: "⊟", reload: "↻", clean: "✓", dirty: "±"}
 	}
 	return glyphs{nerd: true, mono: os.Getenv("REXTREE_ICONS") == "mono",
 		repo: "", branch: "", search: "", closed: "▸", open: "▾",
 		dirClosed: "", dirOpen: "",
-		hidden: "", collapse: "", reload: "", clean: "◆", dirty: "●"}
+		hidden: "", collapse: "", reload: "", clean: "✓", dirty: "±"}
 }
 
 // fileIcon is a Nerd Font icon and its color, an RGB hex like the ones
@@ -85,7 +86,8 @@ var fileIcons = map[string]fileIcon{
 // defaultIcon is for files with no icon of their own.
 var defaultIcon = fileIcon{"\uf15b", ""}
 
-// sgr turns a hex color into an SGR parameter; "" stays "" (no color).
+// sgr turns a language's hex color into the nearest of the terminal's six
+// colors, so icons follow the theme too; greys are dim. "" stays "".
 func sgr(hex string) string {
 	if len(hex) != 6 {
 		return ""
@@ -94,7 +96,36 @@ func sgr(hex string) string {
 	if err != nil {
 		return ""
 	}
-	return "38;2;" + strconv.Itoa(int(v>>16)) + ";" + strconv.Itoa(int(v>>8&0xff)) + ";" + strconv.Itoa(int(v&0xff))
+	r, g, b := float64(v>>16)/255, float64(v>>8&0xff)/255, float64(v&0xff)/255
+	hi, lo := max(r, g, b), min(r, g, b)
+	if hi-lo < 0.18 {
+		return "2" // grey
+	}
+	var h float64 // hue, in degrees
+	switch hi {
+	case r:
+		h = 60 * (g - b) / (hi - lo)
+	case g:
+		h = 60*(b-r)/(hi-lo) + 120
+	default:
+		h = 60*(r-g)/(hi-lo) + 240
+	}
+	if h < 0 {
+		h += 360
+	}
+	switch {
+	case h < 20 || h >= 330:
+		return "31" // red
+	case h < 70:
+		return "33" // yellow, and the oranges
+	case h < 160:
+		return "32" // green
+	case h < 200:
+		return "36" // cyan
+	case h < 265:
+		return "34" // blue
+	}
+	return "35" // magenta
 }
 
 // icon returns a node's icon and its color as an SGR parameter. The color

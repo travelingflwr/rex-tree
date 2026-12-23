@@ -150,6 +150,7 @@ func (a *app) followCd(dir string) {
 			root = top
 		}
 		a.reRoot(root)
+		a.say("Following the shell to " + shortHome(root))
 	}
 	if dir != a.rootDir {
 		if n := a.root.find(dir, true); n != nil {
@@ -158,6 +159,29 @@ func (a *app) followCd(dir string) {
 		}
 	}
 	a.needsDraw = true
+}
+
+// followHost moves the tree to the repo Claude moved to, with /cd or a cd
+// in a command: a folder in another repo becomes the root, at its top. A
+// folder outside any repo, such as the folder of all your projects, doesn't
+// move it, and neither does anything while f has following off.
+func (a *app) followHost() {
+	if a.host == nil {
+		return
+	}
+	d := a.host.cwd()
+	if d == "" || d == a.hostCwd {
+		return
+	}
+	first := a.hostCwd == ""
+	a.hostCwd = d
+	if first || !a.follow || relTo(a.rootDir, d) != d || d == a.rootDir {
+		return
+	}
+	if top := gitTop(d); top != "" && top != a.rootDir {
+		a.reRoot(top)
+		a.say("Following " + a.hostName() + " to " + shortHome(top))
+	}
 }
 
 // reRoot makes dir the tree's root.
@@ -172,7 +196,6 @@ func (a *app) reRoot(dir string) {
 	a.gitBusy = false
 	a.gitDue = time.Time{}
 	a.sizes, a.sizing = map[string]dirSize{}, map[string]bool{}
-	a.say("Following the shell to " + shortHome(dir))
 }
 
 // adopt takes up an agent that started in the shell beside the tree, the

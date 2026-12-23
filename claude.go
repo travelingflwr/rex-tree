@@ -159,6 +159,21 @@ func (t *tail) lines() [][]byte {
 	return lines
 }
 
+// lineCwd is the folder a transcript line says Claude was in.
+func lineCwd(line []byte) string {
+	i := bytes.Index(line, []byte(`"cwd":"`))
+	if i < 0 {
+		return ""
+	}
+	var v struct {
+		Cwd string `json:"cwd"`
+	}
+	if json.Unmarshal(line, &v) != nil {
+		return ""
+	}
+	return v.Cwd
+}
+
 // toolEvents returns the files a transcript line's tool calls touch.
 func toolEvents(line []byte) []event {
 	if !bytes.Contains(line, []byte(`"tool_use"`)) {
