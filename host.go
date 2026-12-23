@@ -33,17 +33,26 @@ type harness interface {
 // --- Claude Code ---
 
 type claudeHost struct {
-	s    session
-	live string // the folder Claude works in now: /cd and cd move it
+	s     session
+	live  string // the folder Claude works in now: /cd and cd move it
+	moved string // where the last /cd went
+	moves int    // how many /cd the tree has seen
 }
+
+// moves says where the host's last /cd went, and how many there have been,
+// so the tree can follow each one.
+func (c *claudeHost) lastMove() (string, int) { return c.moved, c.moves }
 
 func (c *claudeHost) name() string          { return "Claude" }
 func (c *claudeHost) flag() string          { return "--claude-pid" }
 func (c *claudeHost) pid() int              { return c.s.PID }
 func (c *claudeHost) transcripts() []string { return c.s.transcripts() }
 func (c *claudeHost) events(l []byte) []event {
-	if d := lineCwd(l); d != "" {
+	if d, moved := lineCwd(l); d != "" {
 		c.live = d
+		if moved {
+			c.moved, c.moves = d, c.moves+1
+		}
 	}
 	return toolEvents(l)
 }

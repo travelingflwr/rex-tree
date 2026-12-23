@@ -116,6 +116,7 @@ type tail struct {
 	path string
 	off  int64
 	rest []byte
+	gone bool // the file isn't there: /cd moves a transcript to its new folder
 }
 
 // maxBacklog is how much of a long transcript is read when the tree opens.
@@ -124,6 +125,7 @@ const maxBacklog = 8 << 20
 func (t *tail) lines() [][]byte {
 	f, err := os.Open(t.path)
 	if err != nil {
+		t.gone = os.IsNotExist(err)
 		return nil
 	}
 	defer f.Close()
@@ -159,19 +161,24 @@ func (t *tail) lines() [][]byte {
 	return lines
 }
 
-// lineCwd is the folder a transcript line says Claude was in.
-func lineCwd(line []byte) string {
-	i := bytes.Index(line, []byte(`"cwd":"`))
-	if i < 0 {
-		return ""
+// lineCwd is the folder a transcript line says Claude was in. moved is true
+// for the line /cd writes, {"type":"relocated","relocatedCwd":...}.
+func lineCwd(line []byte) (dir string, moved bool) {
+	if !bytes.Contains(line, []byte(`"cwd":"`)) && !bytes.Contains(line, []byte(`"relocatedCwd":"`)) {
+		return "", false
 	}
 	var v struct {
-		Cwd string `json:"cwd"`
+		Type      string `json:"type"`
+		Cwd       string `json:"cwd"`
+		Relocated string `json:"relocatedCwd"`
 	}
 	if json.Unmarshal(line, &v) != nil {
-		return ""
+		return "", false
 	}
-	return v.Cwd
+	if v.Type == "relocated" && v.Relocated != "" {
+		return v.Relocated, true
+	}
+	return v.Cwd, false
 }
 
 // toolEvents returns the files a transcript line's tool calls touch.

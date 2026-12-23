@@ -91,6 +91,7 @@ type app struct {
 	adopted    bool      // the host started after the tree, in that shell
 	anchorCols int
 	hostCwd    string // the host's folder when the tree last looked
+	hostMoves  int    // the host's /cd the tree has followed
 
 	out *bufio.Writer
 }
@@ -246,6 +247,12 @@ func (a *app) poll() {
 	}
 	a.pollAgents()
 	a.followLogs()
+	for p, t := range a.tails {
+		if t.gone {
+			delete(a.tails, p)
+			a.tailsAt = time.Time{} // look for where it went now
+		}
+	}
 	if a.host != nil && time.Since(a.tailsAt) > 5*time.Second {
 		a.tailsAt = time.Now()
 		for _, p := range a.host.transcripts() {
