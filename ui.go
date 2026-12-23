@@ -163,6 +163,9 @@ func (a *app) run() error {
 	a.poll()
 	a.startGit()
 	a.watchEvents()
+	if day := dayLine(time.Now()); day != "" {
+		a.say(day) // some days have their own line
+	}
 	a.needsDraw = true
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -709,6 +712,8 @@ func (a *app) footer(w int) string {
 		l.add(st, " "+verb+" ")
 		l.add(cText, truncate(rel, w-l.w-runewidth.StringWidth(ago)-1))
 		l.add(cMuted, ago)
+	case a.help && eggsOn():
+		l.add(cFaint, truncate(" There are a few secrets in here. ↑↑↓↓…", w))
 	default:
 		hint := " ?: shortcuts"
 		if a.host == nil {

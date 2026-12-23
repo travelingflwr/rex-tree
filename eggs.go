@@ -39,6 +39,29 @@ var emptySayings = []string{
 	"It is pitch black. You are likely to be eaten by a grue.",
 	"None more black.",
 	"Great A'Tuin swims on. Nothing else stirs.",
+	"Quiet. Too quiet.",
+	"Nobody here but us chickens.",
+	"In space, no one can hear you idle.",
+}
+
+// days have their own line, shown when the tree opens on one.
+var days = map[string]string{
+	"03-14": "Happy Pi Day: 3.14159…",
+	"05-04": "May the Fourth be with you.",
+	"05-25": "Towel Day. Don't panic.",
+	"09-19": "Arr. Talk Like a Pirate Day, matey.",
+	"10-21": "Great Scott! It's Back to the Future Day.",
+	"10-31": "It is pitch black. Happy Halloween, from the grue.",
+	"11-11": "11/11: Nigel Tufnel Day. This one goes to eleven.",
+	"12-25": "Happy Hogswatch. The Hogfather is on his rounds.",
+	"12-31": "Auld lang syne. Same procedure as every year.",
+}
+
+func dayLine(t time.Time) string {
+	if !eggsOn() {
+		return ""
+	}
+	return days[t.Format("01-02")]
 }
 
 // konami is the code; the tree listens for it.
