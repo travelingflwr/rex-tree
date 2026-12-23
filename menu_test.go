@@ -112,3 +112,29 @@ func TestFirstLeaf(t *testing.T) {
 		t.Errorf("firstLeaf = %s", got)
 	}
 }
+
+func TestLineCwd(t *testing.T) {
+	if got := lineCwd([]byte(`{"type":"user","cwd":"/Users/x/gadwall","message":{}}`)); got != "/Users/x/gadwall" {
+		t.Errorf("lineCwd = %q", got)
+	}
+	if got := lineCwd([]byte(`{"type":"summary"}`)); got != "" {
+		t.Errorf("lineCwd with no cwd = %q", got)
+	}
+}
+
+func TestThemeColors(t *testing.T) {
+	for hex, want := range map[string]string{
+		"00add8": "36", // Go's cyan
+		"e44d26": "31", // HTML's red-orange
+		"cbcb41": "33", // JSON's yellow
+		"89e051": "32", // shell's green
+		"519aba": "34", // Markdown's blue
+		"a074c4": "35", // YAML's purple
+		"6d8086": "2",  // grey
+		"":       "",
+	} {
+		if got := sgr(hex); got != want {
+			t.Errorf("sgr(%s) = %s, want %s", hex, got, want)
+		}
+	}
+}
