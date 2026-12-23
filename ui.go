@@ -75,6 +75,22 @@ type app struct {
 	side   string // "left" or "right" of Claude
 	ratio  int    // the tree's share of the space, in percent
 
+	menu       *menuState // the menu, waiting for the palette or drawn here
+	menuCh     chan menuResult
+	ql         *exec.Cmd // Quick Look, while it shows a file
+	qlPath     string
+	qlDone     chan *exec.Cmd
+	evCh       chan rexEvent // what Rex says about the pane beside the tree
+	shellCwd   string        // that pane's folder, when it's a shell
+	widenTries int
+	sizeAt     time.Time // when the pane last changed size
+	share      float64   // the tree's share of the split, once widen changed it
+	evCmd      *exec.Cmd
+	pollAt     time.Time // poll at the next tick: something changed beside the tree
+	adoptAt    time.Time // look for an agent that started in the shell beside it
+	adopted    bool      // the host started after the tree, in that shell
+	anchorCols int
+
 	out *bufio.Writer
 }
 
@@ -95,6 +111,9 @@ func newApp(dir string, host harness, claudeBlock string) *app {
 		sizing:      map[string]bool{},
 		sizeCh:      make(chan sizeResult, 64),
 		ag:          agentsState{ch: make(chan agentScan, 1)},
+		menuCh:      make(chan menuResult, 1),
+		qlDone:      make(chan *exec.Cmd, 1),
+		evCh:        make(chan rexEvent, 64),
 	}
 	a.git.top = gitTop(dir)
 	return a
@@ -102,6 +121,8 @@ func newApp(dir string, host harness, claudeBlock string) *app {
 
 func (a *app) run() error {
 	defer a.closeNvim()
+	defer a.closeQuickLook()
+	defer a.stopEvents()
 	fd := int(os.Stdin.Fd())
 	old, err := term.MakeRaw(fd)
 	if err != nil {
@@ -132,6 +153,7 @@ func (a *app) run() error {
 
 	a.poll()
 	a.startGit()
+	a.watchEvents()
 	a.needsDraw = true
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -153,13 +175,29 @@ func (a *app) run() error {
 		case s := <-a.ag.ch:
 			a.gotAgents(s)
 		case g := <-a.gitCh:
+			if g.top != a.git.top {
+				break // from before the tree followed a cd to another repo
+			}
 			a.git, a.gitBusy = g, false
 			a.needsDraw = true
+		case r := <-a.menuCh:
+			a.gotMenu(r)
+			a.needsDraw = true
+		case c := <-a.qlDone:
+			if a.ql == c {
+				a.ql, a.qlPath = nil, ""
+			}
+		case ev := <-a.evCh:
+			a.gotEvent(ev)
 		case <-sig:
 			return nil
 		case now := <-tick.C:
-			if now.Sub(lastPoll) >= 700*time.Millisecond {
-				lastPoll = now
+			if !a.adoptAt.IsZero() && now.After(a.adoptAt) {
+				a.adopt()
+				a.needsDraw = true
+			}
+			if now.Sub(lastPoll) >= 700*time.Millisecond || !a.pollAt.IsZero() {
+				lastPoll, a.pollAt = now, time.Time{}
 				a.poll()
 				if now.After(a.gitDue) {
 					a.startGit()
@@ -168,6 +206,11 @@ func (a *app) run() error {
 			if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && (w != a.w || h != a.h) {
 				a.w, a.h = w, h
 				a.needsDraw = true
+				a.sizeAt = now
+			}
+			if !a.sizeAt.IsZero() && now.Sub(a.sizeAt) > 400*time.Millisecond {
+				a.sizeAt = time.Time{}
+				a.widen() // once the size has settled
 			}
 			if a.needsDraw || a.animating() {
 				a.draw()
@@ -182,9 +225,15 @@ func (a *app) run() error {
 func (a *app) poll() {
 	if a.host != nil {
 		if !alive(a.host.pid()) {
-			a.quit = true
-			return
+			if a.adopted {
+				a.dropHost()
+			} else {
+				a.quit = true
+				return
+			}
 		}
+	}
+	if a.host != nil {
 		if a.host.update() {
 			a.tails = map[string]*tail{} // /clear or /resume: a new transcript
 			a.tailsAt = time.Time{}
@@ -356,6 +405,8 @@ func (a *app) draw() {
 	switch {
 	case a.help:
 		lines = append(lines, a.helpLines(w, body)...)
+	case a.menu != nil && a.menu.shown:
+		lines = append(lines, a.menuLines(w, body)...)
 	case a.filter:
 		lines = append(lines, a.filterLines(w, body)...)
 	case a.ag.view:
@@ -605,6 +656,8 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 func (a *app) footer(w int) string {
 	var l line
 	switch {
+	case a.menu != nil && !a.menu.shown:
+		l.add(cMuted, " "+truncate("Choose in the command palette · esc", w-2))
 	case a.toast != "" && time.Since(a.toastAt) < 3*time.Second:
 		l.add(statusColor['A'], " "+truncate(a.toast, w-2))
 	case !a.ag.view && !a.filter && !a.help && a.otherSelected():
@@ -653,8 +706,12 @@ var helpText = [][2]string{
 	{"m", "move the tree to Claude's other side"},
 	{"d", "diff against HEAD, in nvim"},
 	{"e", "edit in $EDITOR"},
+	{"x", "menu: open with, Quick Look, paths"},
+	{"", "  right-click does it too"},
+	{"space", "Quick Look a file"},
 	{"o", "open in the default app"},
 	{"@", "mention in Claude's prompt"},
+	{"i", "type the path at the prompt beside"},
 	{"a", "agents: go to one, or mark it read"},
 	{"y  Y", "copy the relative or full path"},
 	{"/", "find a file"},
@@ -808,6 +865,8 @@ func parseKeys(b []byte) []key {
 							keys = append(keys, key{name: "wheeldown"})
 						case btn == 0 && rest[end] == 'M':
 							keys = append(keys, key{name: "click", x: x, y: y})
+						case btn == 2 && rest[end] == 'M':
+							keys = append(keys, key{name: "rclick", x: x, y: y})
 						}
 					}
 				}
@@ -869,6 +928,10 @@ func parseKeys(b []byte) []key {
 func (a *app) key(k key) {
 	if k.name == "ctrl-c" {
 		a.quit = true
+		return
+	}
+	if a.menu != nil {
+		a.menuKey(k)
 		return
 	}
 	if a.filter {
@@ -944,6 +1007,8 @@ func (a *app) key(k key) {
 			n.open = !n.open
 		} else if k.name == "enter" {
 			a.openFile(n, false)
+		} else {
+			a.quickLook(n.path)
 		}
 	case "e":
 		if n != nil && !n.dir {
@@ -956,6 +1021,17 @@ func (a *app) key(k key) {
 	case "@":
 		if n != nil {
 			a.mention(n.path)
+		}
+	case "i":
+		if n != nil {
+			a.insertPath(n.path)
+		}
+	case "x":
+		a.openMenu()
+	case "rclick":
+		if i := a.off + k.y - headLines - 1; k.y > headLines && i < len(a.rows) && !a.filter && !a.help {
+			a.cur = i
+			a.openMenu()
 		}
 	case "y", "Y":
 		if n != nil {
@@ -1221,6 +1297,10 @@ func (a *app) openDefault(p string) {
 func (a *app) mention(p string) {
 	if a.claudeBlock == "" {
 		a.copy(p)
+		return
+	}
+	if a.host == nil {
+		a.insertPath(p) // a shell beside the tree has no @
 		return
 	}
 	dir := ""

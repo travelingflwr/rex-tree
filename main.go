@@ -35,6 +35,10 @@ Usage:
                         from a file the tree opened (nvim's :Claude runs it):
                         put @FILE in Claude's prompt and bring Claude back
   rextree agents        print the Claude Code and Codex agents in Rex, as JSON
+  rextree doctor        check what the tree needs, and say how to fix it
+                        (--json for scripts)
+  rextree init zsh      shell code for ~/.zshrc or ~/.bashrc: after Rex
+                        restarts, trees come back (eval "$(rextree init zsh)")
   rextree --version
 
 Options for open:
@@ -53,7 +57,8 @@ Enter on a file opens it in the place of Claude's pane, which keeps running:
 Markdown in rdxt, the rest in $EDITOR. Quitting brings Claude back, and so
 does Esc Esc in nvim, which keeps its buffers for the next file. In the
 tree, b switches between Claude and nvim, d diffs a file against git HEAD
-in nvim, and m moves the tree to Claude's other side. Set
+in nvim, and m moves the tree to Claude's other side. Right-click a file,
+or press x, for a menu with every app that opens it. Set
 REXTREE_OPEN=float to open files in a floating window instead.
 
 Set REXTREE_AUTO=0 to stop the hook opening it.
@@ -86,6 +91,12 @@ func main() {
 		exit(mentionCmd(args[1:]))
 	case "agents":
 		exit(agentsCmd())
+	case "doctor":
+		exit(doctorCmd(args[1:]))
+	case "init":
+		exit(initCmd(args[1:]))
+	case "resume":
+		exit(resumeCmd())
 	default:
 		exit(runCmd(args))
 	}
@@ -220,7 +231,7 @@ func openCmd(args []string, quiet bool) error {
 
 	// One tree per Claude pane.
 	state := statePath(block)
-	if prev, err := os.ReadFile(state); err == nil && blockAlive(strings.TrimSpace(string(prev))) {
+	if treeIn(block) != "" {
 		if !quiet {
 			fmt.Println("The tree is already open beside this pane.")
 		}
@@ -235,7 +246,7 @@ func openCmd(args []string, quiet bool) error {
 	// The tree runs in Rex's environment, not the shell's: pass on the
 	// settings it reads.
 	var pass []string
-	for _, k := range []string{"REXTREE_OPEN", "REXTREE_ICONS"} {
+	for _, k := range []string{"REXTREE_OPEN", "REXTREE_ICONS", "REXTREE_MENU", "REXTREE_MIN_WIDTH", "REXTREE_EVENTS"} {
 		if v := os.Getenv(k); v != "" {
 			pass = append(pass, k+"="+v)
 		}
@@ -405,8 +416,7 @@ func codexHook(cwd, transcript, sessionID string) bool {
 
 // hasTree is true when a tree is open beside the agent's pane.
 func (g *agent) hasTree() bool {
-	prev, err := os.ReadFile(statePath(g.Block))
-	return err == nil && blockAlive(strings.TrimSpace(string(prev)))
+	return treeIn(g.Block) != ""
 }
 
 // forgetRexPane drops the Rex pane variables Codex's app server passes on:
@@ -420,7 +430,7 @@ func forgetRexPane() {
 // adoptAgentEnv takes rextree's settings from the agent's process, when
 // this one runs outside the agent's shell (Codex's app server).
 func adoptAgentEnv(pid int) {
-	for _, k := range []string{"REXTREE_SIDE", "REXTREE_OPEN", "REXTREE_ICONS", "REXTREE_AUTO"} {
+	for _, k := range []string{"REXTREE_SIDE", "REXTREE_OPEN", "REXTREE_ICONS", "REXTREE_AUTO", "REXTREE_MENU", "REXTREE_MIN_WIDTH", "REXTREE_EVENTS"} {
 		if os.Getenv(k) == "" {
 			if v := envOf(pid, k); v != "" {
 				os.Setenv(k, v)
