@@ -51,10 +51,15 @@ func doctorCmd(args []string) error {
 			}
 		}
 	}
+	good := true
 	for _, c := range checks {
 		if c.Status == "fail" {
 			os.Exit(1)
 		}
+		good = good && c.Status != "warn"
+	}
+	if good && !asJSON && eggsOn() {
+		fmt.Println("  All good. These go to eleven.")
 	}
 	return nil
 }
@@ -151,7 +156,7 @@ func runChecks() []check {
 	}
 	if runtime.GOOS == "darwin" {
 		if _, err := exec.LookPath("qlmanage"); err == nil {
-			add("preview", "ok", "space shows Quick Look", "")
+			add("preview", "ok", "space: text in bat, the rest in Quick Look", "")
 		} else {
 			add("preview", "warn", "no qlmanage: space opens the default app", "")
 		}

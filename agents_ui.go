@@ -254,12 +254,15 @@ func (a *app) agentsLine(w int) string {
 		if c := count[st]; c > 0 {
 			look := agentLook[st]
 			if st == "blocked" {
-				l.pill(look.style, look.mark+strconv.Itoa(c), a.g.nerd) // wants you
+				l.pill(look.style, look.mark+sayCount(c), a.g.nerd) // wants you
 				l.add("", " ")
 				continue
 			}
-			l.add(look.style, markOf(st)+strconv.Itoa(c)+" ")
+			l.add(look.style, markOf(st)+sayCount(c)+" ")
 		}
+	}
+	if n == 42 && eggsOn() {
+		l.add(cFaint, "don't panic ")
 	}
 	l.right(cFaint, "a", w-1)
 	return l.b.String()
@@ -312,7 +315,11 @@ func (a *app) agentLines(w, body int) []string {
 	var out []string
 	if len(rows) == 0 {
 		var l line
-		l.add(cMuted, " No other agents are running in Rex.")
+		quiet := " No other agents are running in Rex."
+		if lucky(today(), 4) {
+			quiet = " " + emptySayings[today()%int64(len(emptySayings))]
+		}
+		l.add(cMuted, quiet)
 		out = append(out, l.b.String())
 	}
 	if a.ag.cur >= len(rows) {
@@ -525,6 +532,13 @@ func (a *app) otherFooter(w int) (string, bool) {
 	}
 	var l line
 	ago := " · " + shortAge(time.Since(e.at))
+	if t, ok := a.touched[a.rows[a.cur].path]; ok && t.kind == kWrite && time.Since(t.at) < dotFor && eggsOn() {
+		// Both of them edited it: a word from Egon.
+		l.add(cWrite, " Don't cross the streams: ")
+		l.add(cText, truncate(e.who+" edited it too", w-l.w-runewidth.StringWidth(ago)-1))
+		l.add(cMuted, ago)
+		return l.b.String(), true
+	}
 	l.add(cOther, " Edited by ")
 	l.add(cText, truncate(e.who, w-l.w-runewidth.StringWidth(ago)-1))
 	l.add(cMuted, ago)
