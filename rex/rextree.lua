@@ -52,6 +52,25 @@ rex.action{
   end,
 }
 
+-- The tree's right-click menu (and x) shows in the command palette through
+-- this action: a script run with `rex do` can't open the palette itself.
+-- Without it, the tree draws the menu in its own pane.
+rex.action{
+  name = "rextree_pick",
+  title = "rextree: Choose",
+  description = "The file tree's menu, in the command palette",
+  category = "rextree",
+  args = { title = "string", placeholder = "string?", items = "array" },
+  run = function(ctx, args)
+    local id, why = rex.ui.pick{
+      title = args.title,
+      placeholder = args.placeholder or "Filter",
+      items = args.items,
+    }
+    return { id = id, why = why }
+  end,
+}
+
 function M.setup(opts)
   opts = opts or {}
   config.bin = opts.bin

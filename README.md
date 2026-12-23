@@ -15,6 +15,16 @@ A live file tree for [Claude Code](https://claude.com/claude-code) and
   nvim keeps your buffers for the next file. Set `REXTREE_OPEN=float` to
   open files in a floating window instead.
 - Press `@` to put a file in Claude's prompt as `@path`.
+- **Right-click a file, or press `x`, for its menu** in Rex's command
+  palette: Quick Look, Reveal in Finder, **Open with** every app that can
+  open it (the default first), diff against HEAD, and the paths. Space shows
+  a file in Quick Look, the way it does in Finder.
+- **Beside a shell too.** Opened beside a plain shell, the tree follows its
+  `cd`, `i` types a file's path at its prompt, and when you start Claude
+  Code or Codex in that shell, the tree takes it up. It closes the moment
+  the pane beside it does.
+- **It comes back after Rex restarts**, with one line in your shell's
+  startup file. See [After a restart](#after-a-restart).
 - **Your other agents, Claude Code and Codex, in the tree.** A folder that
   an agent works in shows its state: ▲ needs you, ● working, ✔ done. A ◆
   marks a file another agent edited in the last 15 minutes, so two agents
@@ -164,6 +174,65 @@ The hook takes `REXTREE_SIDE` and rextree's other settings from the
 environment Codex started in, so the tree opens on the same side as it
 does beside Claude. In nvim, `:Agent` does what `:Claude` does, for any agent.
 
+### The menu
+
+Right-click a file or folder, or press `x`, and its menu opens in Rex's
+command palette, where you can type to filter it:
+
+- **Open**, and for Markdown **Read** and **Edit**, as Enter and `e` do.
+- **Quick Look** and **Reveal in Finder** on a Mac; **Open in Finder** for a
+  folder.
+- **Open with** each app that can open the file, as macOS lists them, the
+  default marked first and editors next. Zed, Cursor, VS Code and the like
+  are on it for any text file or folder, even when macOS doesn't say so.
+- **Diff against HEAD** for a changed file, **Mention** in Claude's prompt,
+  **Type the path** at the prompt beside the tree, and **Copy** either path.
+
+The palette needs the `rextree_pick` action in
+[`rex/rextree.lua`](rex/rextree.lua) (see [the palette](#on-the-left)):
+if your copy is older than this release, copy it again and run
+`rex config reload`. Without it, or with `REXTREE_MENU=tree`, the menu
+shows in the tree's own pane instead.
+
+### Beside a shell
+
+`rextree open` from a plain shell in Rex opens the tree beside it. Rex
+tells the tree where the shell goes, so a `cd` in the shell opens the
+folder in the tree, or makes it the root when it's outside, at its repo's
+top. `i` types the selected file's path at the shell's prompt, quoted and
+relative to the shell's folder (`@` does the same beside a shell). Start
+Claude Code or Codex in that shell and the tree follows it as if it had
+opened beside it; when the agent exits, the tree goes back to the shell.
+
+The tree closes as soon as Rex says the pane beside it closed or its
+program exited. Set `REXTREE_EVENTS=0` to stop it listening to Rex's
+events.
+
+### After a restart
+
+When Rex restarts, it puts your panes back but starts a plain shell in each
+one, so a tree comes back as a shell. Add this to `~/.zshrc` or
+`~/.bashrc`:
+
+```sh
+eval "$(rextree init zsh)"
+```
+
+A pane that was a tree then turns back into one, beside the pane it stood
+beside. When that pane is gone, or a new tree already opened beside it, the
+leftover pane closes. Other shells pay one quick question to Rex as they
+start.
+
+### Check your setup
+
+`rextree doctor` checks Rex, the palette actions, the Claude Code plugin,
+Codex's hook, the restart line, rdxt, your editor, git and Quick Look, and
+says how to fix what's missing. `rextree doctor --json` prints the same for
+scripts.
+
+A tree that opens narrower than 30 columns widens itself when the pane
+beside it can spare the room; set `REXTREE_MIN_WIDTH` for another width.
+
 ## Keys
 
 | Key | Does |
@@ -172,8 +241,11 @@ does beside Claude. In nvim, `:Agent` does what `:Claude` does, for any agent.
 | `→` `←` `l` `h` | open or close a folder |
 | Enter, double-click | open the file in Claude's place |
 | `e` | edit in `$EDITOR` |
+| `x`, right-click | the menu: open with any app, Quick Look, Reveal in Finder, diff, paths |
+| Space | Quick Look a file (Space again closes it); the default app off a Mac |
 | `o` | open in the default app (the Windows app under WSL) |
 | `@` | mention the file in Claude's prompt |
+| `i` | type the path at the prompt beside the tree, quoted for a shell |
 | `a` | list your other agents: Enter goes to one, `i` marks a done one read |
 | `y` `Y` | copy the relative or full path |
 | `/` | find a file by name |
@@ -261,6 +333,10 @@ Rex's environment, rextree finds `REX_BLOCK` on a parent process (Linux and
 WSL).
 
 ## Thanks
+
+The menu in the palette, following a shell's `cd`, Quick Look, `doctor`
+and coming back after a restart come from
+[rex-files](https://github.com/kelvin-lc/rex-files) by kelvin-lc.
 
 Inspired by [claude-code-filetree](https://github.com/data-goblin/claude-code-filetree)
 by Kurt Buhler, a file tree that lives inside Claude Code itself.
