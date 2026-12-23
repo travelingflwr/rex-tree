@@ -120,7 +120,7 @@ func sgr(hex string) string {
 		return "33" // yellow, and the oranges
 	case h < 160:
 		return "32" // green
-	case h < 200:
+	case h < 195:
 		return "36" // cyan
 	case h < 265:
 		return "34" // blue
