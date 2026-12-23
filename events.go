@@ -161,21 +161,37 @@ func (a *app) followCd(dir string) {
 	a.needsDraw = true
 }
 
-// followHost moves the tree to the repo Claude moved to, with /cd or a cd
-// in a command: a folder in another repo becomes the root, at its top. A
-// folder outside any repo, such as the folder of all your projects, doesn't
-// move it, and neither does anything while f has following off.
+// followHost moves the tree with Claude. A /cd is a move you asked for: the
+// tree goes where it went, at its repo's top when it's in one. A cd in a
+// command only moves the tree when it lands in another repo, so a look
+// around the folder of all your projects doesn't. f turns both off.
 func (a *app) followHost() {
 	if a.host == nil {
 		return
+	}
+	if m, ok := a.host.(interface{ lastMove() (string, int) }); ok {
+		if dir, n := m.lastMove(); n != a.hostMoves {
+			a.hostMoves = n
+			a.hostCwd = dir
+			if a.follow && dir != "" {
+				root := dir
+				if top := gitTop(dir); top != "" {
+					root = top
+				}
+				if root != a.rootDir {
+					a.reRoot(root)
+					a.say("Following " + a.hostName() + " to " + shortHome(root))
+				}
+			}
+			return
+		}
 	}
 	d := a.host.cwd()
 	if d == "" || d == a.hostCwd {
 		return
 	}
-	first := a.hostCwd == ""
 	a.hostCwd = d
-	if first || !a.follow || relTo(a.rootDir, d) != d || d == a.rootDir {
+	if !a.follow || relTo(a.rootDir, d) != d || d == a.rootDir {
 		return
 	}
 	if top := gitTop(d); top != "" && top != a.rootDir {

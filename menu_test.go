@@ -114,11 +114,19 @@ func TestFirstLeaf(t *testing.T) {
 }
 
 func TestLineCwd(t *testing.T) {
-	if got := lineCwd([]byte(`{"type":"user","cwd":"/Users/x/gadwall","message":{}}`)); got != "/Users/x/gadwall" {
-		t.Errorf("lineCwd = %q", got)
-	}
-	if got := lineCwd([]byte(`{"type":"summary"}`)); got != "" {
-		t.Errorf("lineCwd with no cwd = %q", got)
+	for in, want := range map[string]struct {
+		dir   string
+		moved bool
+	}{
+		`{"type":"user","cwd":"/Users/x/gadwall","message":{}}`:                        {"/Users/x/gadwall", false},
+		`{"type":"relocated","relocatedCwd":"/Users/x/gadwall","sessionId":"s"}`:       {"/Users/x/gadwall", true},
+		`{"type":"system","subtype":"local_command","cwd":"/Users/x","content":"/cd"}`: {"/Users/x", false},
+		`{"type":"summary"}`: {"", false},
+	} {
+		dir, moved := lineCwd([]byte(in))
+		if dir != want.dir || moved != want.moved {
+			t.Errorf("lineCwd(%s) = %q %v, want %q %v", in, dir, moved, want.dir, want.moved)
+		}
 	}
 }
 
