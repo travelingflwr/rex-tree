@@ -124,7 +124,7 @@ func runChecks() []check {
 		add("restart", "ok", "trees come back after Rex restarts ("+shortHome(rc)+")", "")
 	} else {
 		add("restart", "warn", "after Rex restarts, a tree's pane comes back as a plain shell",
-			`add to ~/.zshrc or ~/.bashrc: eval "$(rextree init zsh)"   (or bash)`)
+			`add to `+rcHint(home)+`: eval "$(rextree init zsh)"   (or bash, in ~/.bashrc)`)
 	}
 
 	// Where files open.
@@ -227,6 +227,15 @@ func shellRC(home string) string {
 		}
 	}
 	return ""
+}
+
+// rcHint names the zsh startup file zsh reads here: $ZDOTDIR/.zshrc when
+// ZDOTDIR is set, which ~/.zshrc is not then.
+func rcHint(home string) string {
+	if z := os.Getenv("ZDOTDIR"); z != "" {
+		return shortHome(filepath.Join(z, ".zshrc"))
+	}
+	return "~/.zshrc"
 }
 
 // versionLess compares dotted versions: 0.4.9 < 0.5.0.

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSayCount(t *testing.T) {
 	if sayCount(8) != "7+1" || sayCount(7) != "7" || sayCount(9) != "9" {
@@ -29,6 +32,19 @@ func TestKonami(t *testing.T) {
 	}
 	if d, s := a.heard("b"); d || s {
 		t.Error("a b on its own is the tree's")
+	}
+}
+
+func TestDays(t *testing.T) {
+	if dayLine(time.Date(2026, 11, 11, 12, 0, 0, 0, time.Local)) == "" || dayLine(time.Date(2026, 11, 12, 12, 0, 0, 0, time.Local)) != "" {
+		t.Error("11/11 has a line, 11/12 doesn't")
+	}
+}
+
+func TestRCHint(t *testing.T) {
+	t.Setenv("ZDOTDIR", "/z")
+	if rcHint("/h") != "/z/.zshrc" {
+		t.Error("with ZDOTDIR, the hint names its .zshrc")
 	}
 }
 
