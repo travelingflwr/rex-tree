@@ -93,6 +93,13 @@ type app struct {
 	hostCwd    string // the host's folder when the tree last looked
 	hostMoves  int    // the host's /cd the tree has followed
 
+	keys         []string  // the last keys, for the Konami code
+	lastKey      time.Time // when a key was last pressed
+	rainUntil    time.Time // the digital rain, while it falls
+	rainSeed     int64
+	rainbowUntil time.Time
+	drawRow      int // the row being drawn, for the rainbow
+
 	out *bufio.Writer
 }
 
@@ -194,6 +201,11 @@ func (a *app) run() error {
 		case <-sig:
 			return nil
 		case now := <-tick.C:
+			a.maybeRain(now)
+			if !a.rainUntil.IsZero() && now.After(a.rainUntil) {
+				a.rainUntil = time.Time{}
+				a.needsDraw = true
+			}
 			if !a.adoptAt.IsZero() && now.After(a.adoptAt) {
 				a.adopt()
 				a.needsDraw = true
@@ -331,6 +343,7 @@ func (a *app) startGit() {
 
 func (a *app) animating() bool {
 	return time.Since(a.lastEv.at) < shimmerFor+100*time.Millisecond || a.ag.moving ||
+		!a.rainUntil.IsZero() || time.Now().Before(a.rainbowUntil) ||
 		(a.toast != "" && time.Since(a.toastAt) < 3*time.Second)
 }
 
@@ -392,6 +405,10 @@ func (a *app) draw() {
 	if w < 12 || h < headLines+2 {
 		return
 	}
+	if !a.rainUntil.IsZero() {
+		a.paint(a.rainLines())
+		return
+	}
 	a.rows = a.root.rows(a.showHidden, a.rows[:0])
 	if a.cur >= len(a.rows) {
 		a.cur = len(a.rows) - 1
@@ -428,11 +445,16 @@ func (a *app) draw() {
 				lines = append(lines, "")
 				continue
 			}
+			a.drawRow = i
 			lines = append(lines, a.row(a.rows[a.off+i], a.off+i == a.cur, w, now, live))
 		}
 	}
 	lines = append(lines, a.footer(w))
+	a.paint(lines)
+}
 
+// paint puts lines on the screen, all at once.
+func (a *app) paint(lines []string) {
 	a.out.WriteString("\x1b[?2026h\x1b[H")
 	for i, l := range lines {
 		a.out.WriteString(l)
@@ -612,6 +634,8 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 		l.add(base, name)
 	case n.path == a.active:
 		l.add(strings.TrimPrefix(style+";1;4", ";"), name) // the file nvim shows
+	case time.Now().Before(a.rainbowUntil) && !n.dir:
+		l.add(a.rainbowStyle(a.drawRow), name)
 	default:
 		l.add(style, name)
 	}
@@ -938,6 +962,22 @@ func (a *app) key(k key) {
 	if k.name == "ctrl-c" {
 		a.quit = true
 		return
+	}
+	a.lastKey = time.Now()
+	if !a.rainUntil.IsZero() {
+		a.rainUntil = time.Time{} // a key stops the rain
+		return
+	}
+	if a.menu == nil && !a.filter {
+		if done, swallow := a.heard(k.name); done {
+			a.rain(3 * time.Second) // a little rain, then the rainbow
+			a.rainbowUntil = time.Now().Add(33 * time.Second)
+			a.say("↑↑↓↓←→←→BA · thirty lives, and a rainbow")
+			a.toastAt = a.rainUntil // it shows when the rain stops
+			return
+		} else if swallow {
+			return
+		}
 	}
 	if a.menu != nil {
 		a.menuKey(k)

@@ -242,6 +242,12 @@ scripts.
 A tree that opens narrower than 30 columns widens itself when the pane
 beside it can spare the room; set `REXTREE_MIN_WIDTH` for another width.
 
+### Easter eggs
+
+There are a few, from films and books, and they stay out of the way: never
+over something that wants you. `REXTREE_EGGS=0` turns them off. One hint:
+↑↑↓↓←→←→BA.
+
 ## Keys
 
 | Key | Does |
