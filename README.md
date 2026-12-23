@@ -188,6 +188,10 @@ does beside Claude. In nvim, `:Agent` does what `:Claude` does, for any agent.
 Right-click a file or folder, or press `x`, and its menu opens in Rex's
 command palette, where you can type to filter it:
 
+- **Move Claude here**, first on a folder's menu: types `/cd` and the folder
+  into Claude's prompt, and the tree follows Claude there. Only when Claude is
+  free: while it's working or waiting on you, the tree says so and types
+  nothing. Codex has no `/cd`, so it isn't offered beside Codex.
 - **Open**, and for Markdown **Read** and **Edit**, as Enter and `e` do.
 - **Quick Look** and **Reveal in Finder** on a Mac; **Open in Finder** for a
   folder.
