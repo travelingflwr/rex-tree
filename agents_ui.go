@@ -19,17 +19,50 @@ const (
 	logsEvery   = 20 * time.Second
 )
 
-// Agent state colors and marks.
-var agentLook = map[string]struct{ mark, style, word string }{
-	"blocked": {"▲", "1;38;2;224;108;117", "needs you"},
-	"error":   {"✖", "38;2;224;108;117", "failed"},
-	"working": {"●", "38;2;86;182;194", "working"},
-	"done":    {"✔", "38;2;152;195;121", "done"},
-	"idle":    {"○", "38;2;92;99;112", "idle"},
+// Agent states, as Plumage draws them everywhere: a shape and a color each,
+// what wants you first. The two that want a person are loud (bold).
+var agentLook = map[string]struct {
+	mark, style, title string
+	loud               bool
+}{
+	"blocked": {"◆", "1;35", "Needs you", true},
+	"error":   {"✖", "1;31", "Trouble", true},
+	"working": {"◐", "33", "Working", false},
+	"done":    {"●", "32", "Done", false},
+	"idle":    {"○", "34", "Idle", false},
+}
+
+// stateOrder is the order states show in: what wants you first.
+var stateOrder = []string{"blocked", "error", "working", "done", "idle"}
+
+// spinFrames turn while an agent works (Plumage's spinner).
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// markOf is a state's mark; a working agent's spins.
+func markOf(state string) string {
+	if state == "working" {
+		return spinFrames[time.Now().UnixMilli()/100%int64(len(spinFrames))]
+	}
+	return agentLook[state].mark
+}
+
+// pill is a fill of color with round ends: only for what wants a person.
+// Without Nerd Font glyphs, it's square.
+func (l *line) pill(style, s string, round bool) {
+	color := strings.TrimPrefix(strings.ReplaceAll(style, "1;", ""), "1")
+	if round {
+		l.add(color, "\ue0b6")
+	} else {
+		s = " " + s + " "
+	}
+	l.add("1;7;"+color, s)
+	if round {
+		l.add(color, "\ue0b4")
+	}
 }
 
 // cOther marks files another agent edited.
-const cOther = "38;2;86;182;194"
+const cOther = "36"
 
 // agentsState is what the tree knows about the other agents.
 type agentsState struct {
@@ -42,6 +75,8 @@ type agentsState struct {
 	edits  map[string]otherEdit // files other agents edited, by path
 	view   bool                 // the agents list is showing
 	cur    int
+	start  int  // the first line of the list that shows
+	moving bool // an agent is working: its mark spins
 }
 
 func (a *app) self() string { return os.Getenv("REX_BLOCK") }
@@ -73,6 +108,12 @@ func (a *app) gotAgents(s agentScan) {
 		return // Rex didn't answer; keep the last look
 	}
 	a.ag.scan = s
+	a.ag.moving = false
+	for _, g := range a.others() {
+		if g.shownState() == "working" {
+			a.ag.moving = true
+		}
+	}
 	a.needsDraw = true
 }
 
@@ -184,8 +225,7 @@ func (a *app) badge(n *node) (string, string) {
 	if best == "" {
 		return "", ""
 	}
-	l := agentLook[best]
-	return l.mark, l.style
+	return markOf(best), agentLook[best].style
 }
 
 // agentsLine is the row under the branch: the agents in the tree, by state.
@@ -210,27 +250,61 @@ func (a *app) agentsLine(w int) string {
 		word = "agent"
 	}
 	l.add(cMuted, fmt.Sprintf(" %d %s here ", n, word))
-	for _, st := range []string{"blocked", "error", "working", "done", "idle"} {
+	for _, st := range stateOrder {
 		if c := count[st]; c > 0 {
 			look := agentLook[st]
-			l.add(look.style, look.mark+strconv.Itoa(c)+" ")
+			if st == "blocked" {
+				l.pill(look.style, look.mark+strconv.Itoa(c), a.g.nerd) // wants you
+				l.add("", " ")
+				continue
+			}
+			l.add(look.style, markOf(st)+strconv.Itoa(c)+" ")
 		}
 	}
 	l.right(cFaint, "a", w-1)
 	return l.b.String()
 }
 
-// agentRows lists every other agent: the ones in this tree first.
+// agentRows lists every other agent by state, what wants you first, and in
+// each state the ones in this tree first.
 func (a *app) agentRows() []*agent {
-	var here, rest []*agent
-	for _, g := range a.others() {
-		if a.inTree(g.Cwd) {
-			here = append(here, g)
-		} else {
-			rest = append(rest, g)
+	var out []*agent
+	for _, st := range stateOrder {
+		var here, rest []*agent
+		for _, g := range a.others() {
+			if g.shownState() != st {
+				continue
+			}
+			if a.inTree(g.Cwd) {
+				here = append(here, g)
+			} else {
+				rest = append(rest, g)
+			}
 		}
+		out = append(append(out, here...), rest...)
 	}
-	return append(here, rest...)
+	return out
+}
+
+// agentDisplay is the list as it shows: a heading over each state's agents.
+// An entry is an index into rows, or -1 for a heading, named in title.
+type agentEntry struct {
+	row   int
+	title string
+	state string
+}
+
+func agentDisplay(rows []*agent) []agentEntry {
+	var out []agentEntry
+	last := ""
+	for i, g := range rows {
+		if st := g.shownState(); st != last {
+			out = append(out, agentEntry{row: -1, title: agentLook[st].title, state: st})
+			last = st
+		}
+		out = append(out, agentEntry{row: i})
+	}
+	return out
 }
 
 func (a *app) agentLines(w, body int) []string {
@@ -244,15 +318,33 @@ func (a *app) agentLines(w, body int) []string {
 	if a.ag.cur >= len(rows) {
 		a.ag.cur = max(0, len(rows)-1)
 	}
-	start := 0
-	if a.ag.cur >= body-1 {
-		start = a.ag.cur - body + 2
+	disp := agentDisplay(rows)
+	curAt := 0
+	for i, e := range disp {
+		if e.row == a.ag.cur {
+			curAt = i
+		}
 	}
-	for i := start; i < len(rows) && len(out) < body-1; i++ {
-		g := rows[i]
-		look := agentLook[g.shownState()]
-		l := line{sel: i == a.ag.cur}
-		l.add(look.style, " "+look.mark+" ")
+	start := 0
+	if curAt >= body-1 {
+		start = curAt - body + 2
+	}
+	a.ag.start = start
+	for i := start; i < len(disp) && len(out) < body-1; i++ {
+		e := disp[i]
+		if e.row < 0 {
+			// Plain headings: bold, in the state's color.
+			var h line
+			h.add("1;"+strings.TrimPrefix(agentLook[e.state].style, "1;"), " "+e.title)
+			out = append(out, h.b.String())
+			continue
+		}
+		g := rows[e.row]
+		st := g.shownState()
+		look := agentLook[st]
+		sel := e.row == a.ag.cur
+		l := line{sel: sel}
+		l.add(look.style, "  "+markOf(st)+" ")
 		where := relTo(a.rootDir, g.Cwd)
 		if !a.inTree(g.Cwd) {
 			where = shortHome(g.Cwd)
@@ -260,8 +352,13 @@ func (a *app) agentLines(w, body int) []string {
 			where = "."
 		}
 		tag := g.short() + " · " + where
-		l.add("", truncate(g.name(), w-l.w-runewidth.StringWidth(tag)-3))
-		l.right(cMuted, truncate(tag, w-l.w-2), w-1)
+		// Names are grey: color is for states. Plain when picked or loud.
+		nameStyle := cMuted
+		if sel || look.loud {
+			nameStyle = cText
+		}
+		l.add(nameStyle, truncate(g.name(), w-l.w-runewidth.StringWidth(tag)-3))
+		l.right(cFaint, truncate(tag, w-l.w-2), w-1)
 		l.pad(w)
 		out = append(out, l.b.String())
 	}
@@ -299,11 +396,12 @@ func (a *app) agentKey(k key) {
 			a.markRead(rows[a.ag.cur])
 		}
 	case "click":
-		i := k.y - headLines - 1
-		if i >= 0 && i < len(rows) {
-			a.ag.cur = i
+		disp := agentDisplay(rows)
+		i := a.ag.start + k.y - headLines - 1
+		if i >= 0 && i < len(disp) && disp[i].row >= 0 {
+			a.ag.cur = disp[i].row
 			a.ag.view = false
-			a.jump(rows[i])
+			a.jump(rows[a.ag.cur])
 		}
 	}
 }

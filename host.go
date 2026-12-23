@@ -32,16 +32,27 @@ type harness interface {
 
 // --- Claude Code ---
 
-type claudeHost struct{ s session }
+type claudeHost struct {
+	s    session
+	live string // the folder Claude works in now: /cd and cd move it
+}
 
 func (c *claudeHost) name() string          { return "Claude" }
 func (c *claudeHost) flag() string          { return "--claude-pid" }
 func (c *claudeHost) pid() int              { return c.s.PID }
 func (c *claudeHost) transcripts() []string { return c.s.transcripts() }
 func (c *claudeHost) events(l []byte) []event {
+	if d := lineCwd(l); d != "" {
+		c.live = d
+	}
 	return toolEvents(l)
 }
-func (c *claudeHost) cwd() string       { return c.s.Cwd }
+func (c *claudeHost) cwd() string {
+	if c.live != "" {
+		return c.live
+	}
+	return c.s.Cwd
+}
 func (c *claudeHost) interactive() bool { return c.s.Kind == "" || c.s.Kind == "interactive" }
 
 func (c *claudeHost) update() bool {
@@ -49,7 +60,7 @@ func (c *claudeHost) update() bool {
 	if !ok || s.SessionID == c.s.SessionID {
 		return false
 	}
-	c.s = s
+	c.s, c.live = s, ""
 	return true
 }
 
@@ -129,7 +140,7 @@ func codexInteractive(pid int) bool {
 func findHost(pid int, block string) harness {
 	for i := 0; i < 64 && pid > 1; i++ {
 		if s, ok := readSession(pid); ok {
-			return &claudeHost{s}
+			return &claudeHost{s: s}
 		}
 		if isCodex(pid) {
 			return newCodexHost(pid, block)
@@ -144,7 +155,7 @@ func findHost(pid int, block string) harness {
 // foreground process, as Rex sees it.
 func hostInBlock(block string) harness {
 	if s, ok := claudeInBlock(block); ok {
-		return &claudeHost{s}
+		return &claudeHost{s: s}
 	}
 	body, _ := json.Marshal(map[string]string{"block_id": block, "method": "process"})
 	out, err := rex("api", "call", "-s", block, "block.method", string(body))

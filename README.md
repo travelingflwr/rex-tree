@@ -3,7 +3,7 @@
 A live file tree for [Claude Code](https://claude.com/claude-code) and
 [Codex](https://github.com/openai/codex), in a Rex pane beside it.
 
-- The files Claude edits shimmer **orange** and the ones it reads **purple**,
+- The files Claude edits shimmer **yellow** and the ones it reads **cyan**,
   and folders open to show them. A dot stays on each file Claude touched in
   the last 15 minutes.
 - Git status on every file and folder, with the branch and how far it is
@@ -17,8 +17,9 @@ A live file tree for [Claude Code](https://claude.com/claude-code) and
 - Press `@` to put a file in Claude's prompt as `@path`.
 - **Right-click a file, or press `x`, for its menu** in Rex's command
   palette: Quick Look, Reveal in Finder, **Open with** every app that can
-  open it (the default first), diff against HEAD, and the paths. Space shows
-  a file in Quick Look, the way it does in Finder.
+  open it (the default first), diff against HEAD, and the paths. Space
+  shows a text file in a floating window (in bat), and anything else in
+  Quick Look.
 - **Beside a shell too.** Opened beside a plain shell, the tree follows its
   `cd`, `i` types a file's path at its prompt, and when you start Claude
   Code or Codex in that shell, the tree takes it up. It closes the moment
@@ -26,7 +27,7 @@ A live file tree for [Claude Code](https://claude.com/claude-code) and
 - **It comes back after Rex restarts**, with one line in your shell's
   startup file. See [After a restart](#after-a-restart).
 - **Your other agents, Claude Code and Codex, in the tree.** A folder that
-  an agent works in shows its state: ▲ needs you, ● working, ✔ done. A ◆
+  an agent works in shows its state: ◆ needs you, ◐ working, ● done. A ◇
   marks a file another agent edited in the last 15 minutes, so two agents
   don't collide. Press `a` to list every agent and jump to one, in
   whichever session and tab it is, with a tree on its left.
@@ -34,13 +35,21 @@ A live file tree for [Claude Code](https://claude.com/claude-code) and
   patches and shell commands shimmer, Enter swaps files into its place,
   and the tree closes when Codex exits. With the hook, it opens after
   your first message. See [With Codex](#with-codex).
-- It follows `/clear` and `/resume`, and closes when Claude exits.
+- It follows `/clear` and `/resume`, and closes when Claude exits. When
+  Claude moves to another repo, with `/cd` or a `cd` in a command, the
+  tree moves to that repo too (`f` turns following off).
 - A Nerd Font icon in its language's color on every file. Set
   `REXTREE_ICONS=mono` for one color, or `REXTREE_ICONS=plain` for fonts
   without Nerd Font icons.
 
 It reads Claude Code's own session files, so Claude needs no extra tools
 or prompts. It works on macOS and Linux, including Ubuntu under WSL.
+
+**It follows your Rex theme.** Every color is one of the terminal's own,
+so the tree changes with the theme, and it draws agents the way
+Plumage, the style of [Gadwall](https://github.com/travelingflwr/gadwall)'s
+panel, does: the same five states, each with its shape and color, what wants
+you first, and a spinner while an agent works.
 
 ## Install
 
@@ -242,7 +251,7 @@ beside it can spare the room; set `REXTREE_MIN_WIDTH` for another width.
 | Enter, double-click | open the file in Claude's place |
 | `e` | edit in `$EDITOR` |
 | `x`, right-click | the menu: open with any app, Quick Look, Reveal in Finder, diff, paths |
-| Space | Quick Look a file (Space again closes it); the default app off a Mac |
+| Space | preview: text and code in a floating window (bat, or less; `q` closes it), anything else in Quick Look |
 | `o` | open in the default app (the Windows app under WSL) |
 | `@` | mention the file in Claude's prompt |
 | `i` | type the path at the prompt beside the tree, quoted for a shell |
@@ -265,11 +274,11 @@ beside it can spare the room; set `REXTREE_MIN_WIDTH` for another width.
 Every Claude Code and Codex session running in Rex, in any session or tab,
 shows in the tree:
 
-- **On folders.** A folder an agent works in shows the agent's state: ▲
-  needs you, ✖ failed, ● working, ✔ done, ○ idle. A closed folder shows the
+- **On folders.** A folder an agent works in shows the agent's state: ◆
+  needs you, ✖ trouble, ◐ working (it spins), ● done, ○ idle. A closed folder shows the
   state of the agents inside it, the one that most needs you first. The
   line under the branch counts the agents in the tree.
-- **On files.** ◆ marks a file another agent edited in the last 15 minutes,
+- **On files.** ◇ marks a file another agent edited in the last 15 minutes,
   wherever that agent works, and the footer names the agent when you
   select the file. A tree opened higher up, such as `rextree ~/Projects`,
   becomes a map of every agent.

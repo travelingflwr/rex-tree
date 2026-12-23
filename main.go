@@ -138,9 +138,9 @@ func runCmd(args []string) error {
 	switch {
 	case *pid > 0:
 		if s, ok := readSession(*pid); ok {
-			host = &claudeHost{s}
+			host = &claudeHost{s: s}
 		} else {
-			host = &claudeHost{session{PID: *pid}}
+			host = &claudeHost{s: session{PID: *pid}}
 		}
 	case *codexPID > 0:
 		host = newCodexHost(*codexPID, *block)

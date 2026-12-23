@@ -79,7 +79,10 @@ func (a *app) menuItems(n *node, apps []appInfo) []menuItem {
 			add("open", "Open", "in $EDITOR, in "+where, "code")
 		}
 		if mac {
-			add("ql", "Quick Look", "space", "document")
+			if isText(p) {
+				add("peek", "Preview", "space: in a floating window", "document")
+			}
+			add("ql", "Quick Look", "", "document")
 			add("reveal", "Reveal in Finder", shortHome(filepath.Dir(p)), "folder")
 		}
 		if a.git.ok && a.git.of(p, false) != 0 {
@@ -124,6 +127,8 @@ func (a *app) runMenu(id, p string) {
 		a.openFile(n, true)
 	case id == "ql":
 		a.quickLook(p)
+	case id == "peek":
+		a.preview(p)
 	case id == "reveal":
 		exec.Command("open", "-R", p).Start()
 	case id == "finder", id == "default":
@@ -417,6 +422,44 @@ func cleanApp(p, home string) bool {
 }
 
 // --- Quick Look, and the path at a prompt ---
+
+// preview is space on a file. Text and code show in a floating Rex window,
+// in bat (or less), where q closes them. Images, PDFs and other files that
+// aren't text show in Quick Look on a Mac, the default app elsewhere.
+func (a *app) preview(p string) {
+	if isText(p) {
+		a.closeQuickLook()
+		if err := float(a.self(), pagerCmd(p), filepath.Dir(p), filepath.Base(p)); err != nil {
+			a.say(err.Error())
+		}
+		return
+	}
+	a.quickLook(p)
+}
+
+// isText is true for a file that has no NUL in its first 8 KB.
+func isText(p string) bool {
+	if binaryExt[strings.ToLower(filepath.Ext(p))] {
+		return false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 8192)
+	n, _ := f.Read(buf)
+	return !strings.ContainsRune(string(buf[:n]), 0)
+}
+
+// pagerCmd shows a text file: bat with line numbers, paged even when it
+// fits (so the window stays until q), or less.
+func pagerCmd(p string) []string {
+	if bat, err := exec.LookPath("bat"); err == nil {
+		return []string{"env", "BAT_PAGER=less -R", bat, "--paging=always", "--style=numbers,header,grid", p}
+	}
+	return []string{"less", "-R", p}
+}
 
 // quickLook shows a file in Quick Look, the way space does in Finder. Space
 // on the same file again closes it. Elsewhere than a Mac, the default app.

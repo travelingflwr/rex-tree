@@ -90,6 +90,7 @@ type app struct {
 	adoptAt    time.Time // look for an agent that started in the shell beside it
 	adopted    bool      // the host started after the tree, in that shell
 	anchorCols int
+	hostCwd    string // the host's folder when the tree last looked
 
 	out *bufio.Writer
 }
@@ -261,6 +262,7 @@ func (a *app) poll() {
 		}
 	}
 	a.primed = true
+	a.followHost()
 	a.followNvim()
 	if a.root.refresh() {
 		a.needsDraw = true
@@ -321,7 +323,7 @@ func (a *app) startGit() {
 }
 
 func (a *app) animating() bool {
-	return time.Since(a.lastEv.at) < shimmerFor+100*time.Millisecond ||
+	return time.Since(a.lastEv.at) < shimmerFor+100*time.Millisecond || a.ag.moving ||
 		(a.toast != "" && time.Since(a.toastAt) < 3*time.Second)
 }
 
@@ -613,13 +615,13 @@ func (a *app) row(n *node, sel bool, w int, now time.Time, live map[string]kind)
 	l.pad(w - 4 - sizeW - 1)
 	dot, dotStyle := " ", ""
 	if e, ok := a.ag.edits[n.path]; ok {
-		dot, dotStyle = "◆", cOther // another agent edited it
+		dot, dotStyle = "◇", cOther // another agent edited it
 		if now.Sub(e.at) > tintFor {
 			dotStyle += ";2"
 		}
 	}
 	if t, ok := a.touched[n.path]; ok && now.Sub(t.at) < dotFor {
-		dot, dotStyle = "●", cRead
+		dot, dotStyle = "•", cRead
 		if t.kind == kWrite {
 			dotStyle = cWrite
 		}
@@ -708,7 +710,7 @@ var helpText = [][2]string{
 	{"e", "edit in $EDITOR"},
 	{"x", "menu: open with, Quick Look, paths"},
 	{"", "  right-click does it too"},
-	{"space", "Quick Look a file"},
+	{"space", "preview: text floats, the rest in Quick Look"},
 	{"o", "open in the default app"},
 	{"@", "mention in Claude's prompt"},
 	{"i", "type the path at the prompt beside"},
@@ -721,10 +723,10 @@ var helpText = [][2]string{
 	{"r", "reload"},
 	{"q", "quit (twice while a file has Claude's place)"},
 	{"", ""},
-	{"", "Claude's edits shimmer orange, reads purple."},
+	{"", "Claude's • reads cyan, edits yellow"},
 	{"", "M modified · ? new · • changes inside"},
-	{"", "▲ needs you ● working ✔ done: other agents"},
-	{"", "◆ a file another agent edited"},
+	{"", "◆ needs you ✖ trouble ◐ working ● done ○ idle"},
+	{"", "◇ a file another agent edited"},
 }
 
 func (a *app) helpLines(w, body int) []string {
@@ -1008,7 +1010,7 @@ func (a *app) key(k key) {
 		} else if k.name == "enter" {
 			a.openFile(n, false)
 		} else {
-			a.quickLook(n.path)
+			a.preview(n.path)
 		}
 	case "e":
 		if n != nil && !n.dir {
