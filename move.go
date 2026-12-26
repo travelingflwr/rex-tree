@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// canMove is true when the agent beside the tree has /cd: Claude Code.
-// Codex has none.
+// canMove is true when the agent beside the tree has /cd: Claude Code at
+// its own prompt. Codex has none, and neither has a chat over the SDK.
 func (a *app) canMove() bool {
-	_, ok := a.host.(*claudeHost)
-	return ok && a.claudeBlock != ""
+	c, ok := a.host.(*claudeHost)
+	return ok && !c.s.viaSDK() && a.claudeBlock != ""
 }
 
 // hostBusy says what Claude is doing, when it's something the tree mustn't

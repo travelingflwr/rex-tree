@@ -28,7 +28,12 @@ type session struct {
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"`
 	Kind      string `json:"kind"`
+	Entry     string `json:"entrypoint"` // "cli", or "sdk-ts" and the like
 }
+
+// viaSDK is true when a program drives this Claude Code, so there's no
+// prompt of its own to type into.
+func (s session) viaSDK() bool { return strings.HasPrefix(s.Entry, "sdk") }
 
 func readSession(pid int) (session, bool) {
 	data, err := os.ReadFile(filepath.Join(claudeHome(), "sessions", strconv.Itoa(pid)+".json"))
@@ -41,6 +46,37 @@ func readSession(pid int) (session, bool) {
 	}
 	s.PID = pid
 	return s, true
+}
+
+// sessionUnder is the Claude Code that pid is, or else the nearest one it
+// started: agentpad's text chat runs Claude Code through a helper.
+func sessionUnder(pid int) (session, bool) {
+	if s, ok := readSession(pid); ok {
+		return s, true
+	}
+	if pid <= 1 {
+		return session{}, false
+	}
+	return nearestSession(pid, children(), readSession)
+}
+
+func nearestSession(pid int, kids map[int][]int, read func(int) (session, bool)) (session, bool) {
+	seen := map[int]bool{pid: true}
+	for next := []int{pid}; len(next) > 0; {
+		p := next[0]
+		next = next[1:]
+		for _, k := range kids[p] {
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if s, ok := read(k); ok && (s.Kind == "" || s.Kind == "interactive") {
+				return s, true
+			}
+			next = append(next, k)
+		}
+	}
+	return session{}, false
 }
 
 // findClaude walks up from pid to the nearest Claude Code process.

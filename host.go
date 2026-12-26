@@ -177,8 +177,17 @@ func hostInBlock(block string) harness {
 			Name string `json:"name"`
 		} `json:"foreground"`
 	}
-	if json.Unmarshal(out, &pr) == nil && pr.Foreground.Name == "codex" && pr.Foreground.PID > 0 {
+	if json.Unmarshal(out, &pr) != nil || pr.Foreground.PID <= 0 {
+		return nil
+	}
+	switch pr.Foreground.Name {
+	case "codex":
 		return newCodexHost(pr.Foreground.PID, block)
+	case "agentpad-chat":
+		// Its Claude Code doesn't have the pane's variables.
+		if s, ok := sessionUnder(pr.Foreground.PID); ok {
+			return &claudeHost{s: s}
+		}
 	}
 	return nil
 }

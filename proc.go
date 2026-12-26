@@ -39,6 +39,28 @@ func parentOf(pid int) int {
 	return ppid
 }
 
+// children lists every process's children, or nothing where there's no ps.
+func children() map[int][]int {
+	out, _ := exec.Command("ps", "-axo", "pid=,ppid=").Output()
+	return parseChildren(string(out))
+}
+
+func parseChildren(ps string) map[int][]int {
+	kids := map[int][]int{}
+	for _, ln := range strings.Split(ps, "\n") {
+		f := strings.Fields(ln)
+		if len(f) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			kids[ppid] = append(kids[ppid], pid)
+		}
+	}
+	return kids
+}
+
 // rexVars are the variables a Rex pane sets.
 var rexVars = []string{"REX_BLOCK", "REX_SESSION", "REX_SERVER"}
 

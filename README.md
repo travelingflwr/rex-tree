@@ -298,6 +298,10 @@ shows in the tree:
   read, so it shows as idle. An agent says it's done when its turn ends but
   never that you read the result, so a day later the tree counts it idle
   anyway.
+- **agentpad's text chat counts as Claude.** `agentpad chat --text` shows here
+  like any Claude Code, and the Open File Tree command opens a tree beside it
+  that follows its files. It has no prompt for `/cd`, so moving it to a folder
+  isn't offered.
 
 `rextree agents` prints the same list as JSON, for scripts.
 For the same list on your phone, as a widget, see

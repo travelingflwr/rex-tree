@@ -40,6 +40,9 @@ for _, s in ipairs(list.sessions) do
       local fg = pr and pr.foreground
       -- Codex says what it is a moment after it starts; its process sooner.
       if not app and fg and fg.name == "codex" then app = "codex" end
+      -- agentpad's text chat is Claude Code behind another face. Its first
+      -- builds called themselves "claude".
+      if app == "claude" and fg and fg.name == "agentpad-chat" then app = "claude-code" end
       if app then
         local t = m("title")
         out[#out + 1] = {
@@ -184,7 +187,7 @@ type agentLog struct {
 func transcriptsOf(g *agent) (string, []string) {
 	switch g.App {
 	case "claude-code":
-		s, ok := readSession(g.PID)
+		s, ok := sessionUnder(g.PID)
 		if !ok {
 			return "", nil
 		}
